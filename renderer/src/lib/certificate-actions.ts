@@ -4,6 +4,7 @@
 import { loadProjectWithHeights, type ProjectOpenStore } from "./certificate-open";
 import type { CertificateRowHeight, CertificateRowRequest } from "./api";
 import { certificateConfirmMessage, type CertificateFieldWarning, parseCertificateProject } from "./certificate";
+import type { CertificateSettings } from "@/types/electron";
 
 type DesktopBridge = NonNullable<Window["kccBoard"]>;
 export type CertificateActionBridge = Partial<Pick<DesktopBridge, "exportCertificateHwpx" | "saveCertificateProject" | "openCertificateProject">>;
@@ -142,4 +143,28 @@ export function createActionGuard(hooks: {
       return true;
     },
   };
+}
+
+// 앱 시작 때 서명 설정 읽기. 결과는 서명 설정 자리(setSettings·setSettingsError)에만 쓰고
+// 작업 결과 문구(message)는 건드리지 않는다. 늦게 와도 최근 저장·발급 결과를 덮지 않는다(item 301 Codex 3차)
+export async function loadSettingsAction(options: {
+  bridge: Partial<Pick<DesktopBridge, "loadCertificateSettings">> | undefined;
+  isCancelled: () => boolean;
+  setSettings: (settings: CertificateSettings | null, logoPngBase64: string | null) => void;
+  setSettingsError: (text: string | null) => void;
+}): Promise<void> {
+  const { bridge, isCancelled, setSettings, setSettingsError } = options;
+  if (!bridge?.loadCertificateSettings) return;
+  try {
+    const response = await bridge.loadCertificateSettings();
+    if (isCancelled()) return;
+    if (response.success) {
+      setSettings(response.settings ?? null, response.logoPngBase64 ?? null);
+      setSettingsError(null);
+    } else {
+      setSettingsError(failureText("서명 설정 읽기 실패", response.error));
+    }
+  } catch (error: unknown) {
+    if (!isCancelled()) setSettingsError(`서명 설정 읽기 실패: ${errorDetail(error)}`);
+  }
 }

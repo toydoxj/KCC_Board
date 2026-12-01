@@ -326,3 +326,14 @@ def test_late_height_response_keeps_save_result() -> None:
   assert flow["lateHeights_resolve"]["afterLate"][1] is None and flow["lateHeights_resolve"]["ready"] is True
   assert flow["lateHeights_reject"]["afterLate"][1] == "목록 높이 산정 실패: network. 프로젝트를 다시 여십시오."
   assert flow["lateHeights_reject"]["ready"] is False
+
+
+def test_settings_load_error_does_not_replace_result() -> None:
+  # 서명 설정 읽기 결과는 설정 자리에만 쓰고, 늦게 와도 최근 작업 결과 문구를 덮지 않는다(Codex 3차)
+  load = OUT["settingsLoad"]
+  for key in ("ok", "fail", "reject", "cancelled", "noBridge"):
+    assert load[key]["message"] == "프로젝트 저장 완료: 최근.kccc.json", key
+  assert load["ok"]["error"] is None and load["ok"]["settings"]["engineerName"] == "홍 길 동"
+  assert load["fail"]["error"] == "서명 설정 읽기 실패: 파일 손상" and load["fail"]["settings"] == "unset"
+  assert load["reject"]["error"] == "서명 설정 읽기 실패: No handler registered"
+  assert load["cancelled"] == {"settings": "unset", "error": "unset", "message": "프로젝트 저장 완료: 최근.kccc.json"}

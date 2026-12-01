@@ -1,14 +1,401 @@
 {
-  "_source": "item 301 Codex 2차: 화면 공통 조건 비교(renderer lib/certificate.ts)와 백엔드 발급 검사(model.validate_rows)를 같은 두 행으로 대조하는 고정 사례. 각 행은 base_check_payload.json 의 seismic 을 patch 로 덮고 omit 키를 뺀다",
+  "_source": "item 301 Codex 2차: 화면 공통 조건 비교(renderer lib/certificate.ts)와 백엔드 발급 검사(model.validate_rows)를 같은 두 행으로 대조하는 고정 사례. 각 행은 base_check_payload.json 의 seismic 을 patch 로 덮고 omit 키를 뺀다. Codex 3차: s5 플래그 숫자·문자열 표현 사례(열기 단계 정규화) 추가. openRejects 는 IPC·화면 열기 거부 기대",
   "cases": [
-    {"name": "identical", "first": {"patch": {}, "omit": []}, "second": {"patch": {}, "omit": []}, "backendRejects": false},
-    {"name": "s5_omitted_vs_false", "first": {"patch": {}, "omit": ["s5_bedrock_depth_unknown"]}, "second": {"patch": {"s5_bedrock_depth_unknown": false}, "omit": []}, "backendRejects": false},
-    {"name": "s5_true_vs_false", "first": {"patch": {"s5_bedrock_depth_unknown": true}, "omit": []}, "second": {"patch": {"s5_bedrock_depth_unknown": false}, "omit": []}, "backendRejects": true},
-    {"name": "fa_auto_vs_explicit_same", "first": {"patch": {}, "omit": []}, "second": {"patch": {"Fa": 1.4}, "omit": []}, "backendRejects": false},
-    {"name": "fa_explicit_within_tolerance", "first": {"patch": {"Fa": 1.4}, "omit": []}, "second": {"patch": {"Fa": 1.4000000000005}, "omit": []}, "backendRejects": false},
-    {"name": "fa_explicit_differ", "first": {"patch": {"Fa": 1.4}, "omit": []}, "second": {"patch": {"Fa": 1.5}, "omit": []}, "backendRejects": true},
-    {"name": "fa_auto_vs_explicit_other", "first": {"patch": {}, "omit": []}, "second": {"patch": {"Fa": 1.2}, "omit": []}, "backendRejects": true},
-    {"name": "ip_differ", "first": {"patch": {"Ip": 1.5}, "omit": []}, "second": {"patch": {"Ip": 1.0}, "omit": []}, "backendRejects": true},
-    {"name": "z_over_h_only", "first": {"patch": {"z_over_h": 1.0}, "omit": []}, "second": {"patch": {"z_over_h": 0.5}, "omit": []}, "backendRejects": false}
+    {
+      "name": "identical",
+      "first": {
+        "patch": {},
+        "omit": []
+      },
+      "second": {
+        "patch": {},
+        "omit": []
+      },
+      "backendRejects": false
+    },
+    {
+      "name": "s5_omitted_vs_false",
+      "first": {
+        "patch": {},
+        "omit": [
+          "s5_bedrock_depth_unknown"
+        ]
+      },
+      "second": {
+        "patch": {
+          "s5_bedrock_depth_unknown": false
+        },
+        "omit": []
+      },
+      "backendRejects": false
+    },
+    {
+      "name": "s5_true_vs_false",
+      "first": {
+        "patch": {
+          "s5_bedrock_depth_unknown": true
+        },
+        "omit": []
+      },
+      "second": {
+        "patch": {
+          "s5_bedrock_depth_unknown": false
+        },
+        "omit": []
+      },
+      "backendRejects": true
+    },
+    {
+      "name": "fa_auto_vs_explicit_same",
+      "first": {
+        "patch": {},
+        "omit": []
+      },
+      "second": {
+        "patch": {
+          "Fa": 1.4
+        },
+        "omit": []
+      },
+      "backendRejects": false
+    },
+    {
+      "name": "fa_explicit_within_tolerance",
+      "first": {
+        "patch": {
+          "Fa": 1.4
+        },
+        "omit": []
+      },
+      "second": {
+        "patch": {
+          "Fa": 1.4000000000005
+        },
+        "omit": []
+      },
+      "backendRejects": false
+    },
+    {
+      "name": "fa_explicit_differ",
+      "first": {
+        "patch": {
+          "Fa": 1.4
+        },
+        "omit": []
+      },
+      "second": {
+        "patch": {
+          "Fa": 1.5
+        },
+        "omit": []
+      },
+      "backendRejects": true
+    },
+    {
+      "name": "fa_auto_vs_explicit_other",
+      "first": {
+        "patch": {},
+        "omit": []
+      },
+      "second": {
+        "patch": {
+          "Fa": 1.2
+        },
+        "omit": []
+      },
+      "backendRejects": true
+    },
+    {
+      "name": "ip_differ",
+      "first": {
+        "patch": {
+          "Ip": 1.5
+        },
+        "omit": []
+      },
+      "second": {
+        "patch": {
+          "Ip": 1.0
+        },
+        "omit": []
+      },
+      "backendRejects": true
+    },
+    {
+      "name": "z_over_h_only",
+      "first": {
+        "patch": {
+          "z_over_h": 1.0
+        },
+        "omit": []
+      },
+      "second": {
+        "patch": {
+          "z_over_h": 0.5
+        },
+        "omit": []
+      },
+      "backendRejects": false
+    },
+    {
+      "name": "s5_omit_vs_0",
+      "first": {
+        "patch": {},
+        "omit": [
+          "s5_bedrock_depth_unknown"
+        ]
+      },
+      "second": {
+        "patch": {
+          "s5_bedrock_depth_unknown": 0
+        },
+        "omit": []
+      },
+      "backendRejects": false
+    },
+    {
+      "name": "s5_omit_vs_str_false",
+      "first": {
+        "patch": {},
+        "omit": [
+          "s5_bedrock_depth_unknown"
+        ]
+      },
+      "second": {
+        "patch": {
+          "s5_bedrock_depth_unknown": "false"
+        },
+        "omit": []
+      },
+      "backendRejects": false
+    },
+    {
+      "name": "s5_false_vs_0",
+      "first": {
+        "patch": {
+          "s5_bedrock_depth_unknown": false
+        },
+        "omit": []
+      },
+      "second": {
+        "patch": {
+          "s5_bedrock_depth_unknown": 0
+        },
+        "omit": []
+      },
+      "backendRejects": false
+    },
+    {
+      "name": "s5_false_vs_str_false",
+      "first": {
+        "patch": {
+          "s5_bedrock_depth_unknown": false
+        },
+        "omit": []
+      },
+      "second": {
+        "patch": {
+          "s5_bedrock_depth_unknown": "false"
+        },
+        "omit": []
+      },
+      "backendRejects": false
+    },
+    {
+      "name": "s5_true_vs_1",
+      "first": {
+        "patch": {
+          "s5_bedrock_depth_unknown": true
+        },
+        "omit": []
+      },
+      "second": {
+        "patch": {
+          "s5_bedrock_depth_unknown": 1
+        },
+        "omit": []
+      },
+      "backendRejects": false
+    },
+    {
+      "name": "s5_true_vs_str_true",
+      "first": {
+        "patch": {
+          "s5_bedrock_depth_unknown": true
+        },
+        "omit": []
+      },
+      "second": {
+        "patch": {
+          "s5_bedrock_depth_unknown": "true"
+        },
+        "omit": []
+      },
+      "backendRejects": false
+    },
+    {
+      "name": "s5_0_vs_str_false",
+      "first": {
+        "patch": {
+          "s5_bedrock_depth_unknown": 0
+        },
+        "omit": []
+      },
+      "second": {
+        "patch": {
+          "s5_bedrock_depth_unknown": "false"
+        },
+        "omit": []
+      },
+      "backendRejects": false
+    },
+    {
+      "name": "s5_1_vs_str_true",
+      "first": {
+        "patch": {
+          "s5_bedrock_depth_unknown": 1
+        },
+        "omit": []
+      },
+      "second": {
+        "patch": {
+          "s5_bedrock_depth_unknown": "true"
+        },
+        "omit": []
+      },
+      "backendRejects": false
+    },
+    {
+      "name": "s5_0_vs_1",
+      "first": {
+        "patch": {
+          "s5_bedrock_depth_unknown": 0
+        },
+        "omit": []
+      },
+      "second": {
+        "patch": {
+          "s5_bedrock_depth_unknown": 1
+        },
+        "omit": []
+      },
+      "backendRejects": true
+    },
+    {
+      "name": "s5_str_false_vs_str_true",
+      "first": {
+        "patch": {
+          "s5_bedrock_depth_unknown": "false"
+        },
+        "omit": []
+      },
+      "second": {
+        "patch": {
+          "s5_bedrock_depth_unknown": "true"
+        },
+        "omit": []
+      },
+      "backendRejects": true
+    },
+    {
+      "name": "s5_no_vs_YES",
+      "first": {
+        "patch": {
+          "s5_bedrock_depth_unknown": "no"
+        },
+        "omit": []
+      },
+      "second": {
+        "patch": {
+          "s5_bedrock_depth_unknown": "YES"
+        },
+        "omit": []
+      },
+      "backendRejects": true
+    },
+    {
+      "name": "s5_off_vs_omit",
+      "first": {
+        "patch": {
+          "s5_bedrock_depth_unknown": "off"
+        },
+        "omit": []
+      },
+      "second": {
+        "patch": {},
+        "omit": [
+          "s5_bedrock_depth_unknown"
+        ]
+      },
+      "backendRejects": false
+    },
+    {
+      "name": "s5_invalid_2",
+      "first": {
+        "patch": {
+          "s5_bedrock_depth_unknown": false
+        },
+        "omit": []
+      },
+      "second": {
+        "patch": {
+          "s5_bedrock_depth_unknown": 2
+        },
+        "omit": []
+      },
+      "backendRejects": false,
+      "openRejects": true
+    },
+    {
+      "name": "s5_invalid_trailing_space",
+      "first": {
+        "patch": {
+          "s5_bedrock_depth_unknown": false
+        },
+        "omit": []
+      },
+      "second": {
+        "patch": {
+          "s5_bedrock_depth_unknown": "true "
+        },
+        "omit": []
+      },
+      "backendRejects": false,
+      "openRejects": true
+    },
+    {
+      "name": "s5_invalid_null",
+      "first": {
+        "patch": {
+          "s5_bedrock_depth_unknown": false
+        },
+        "omit": []
+      },
+      "second": {
+        "patch": {
+          "s5_bedrock_depth_unknown": null
+        },
+        "omit": []
+      },
+      "backendRejects": false,
+      "openRejects": true
+    },
+    {
+      "name": "s5_invalid_empty",
+      "first": {
+        "patch": {
+          "s5_bedrock_depth_unknown": false
+        },
+        "omit": []
+      },
+      "second": {
+        "patch": {
+          "s5_bedrock_depth_unknown": ""
+        },
+        "omit": []
+      },
+      "backendRejects": false,
+      "openRejects": true
+    }
   ]
 }

@@ -105,6 +105,39 @@ function validateSettings(value) {
   return settings;
 }
 
+// 참·거짓 입력을 백엔드 API(pydantic v2 bool 변환, backend/api/schemas.py)와 같은 규칙으로 boolean 으로 바꾼다.
+// 받는 값: true·false, 숫자 0·1, 대소문자 무관 문자열 "0"·"off"·"f"·"false"·"n"·"no"·"1"·"on"·"t"·"true"·"y"·"yes"(앞뒤 공백 없음).
+// 그 밖의 값은 API 도 거부하므로 열기 단계에서 이름을 밝혀 거부한다(item 301 Codex 3차)
+const API_BOOL_TRUE_TEXTS = ["1", "on", "t", "true", "y", "yes"];
+const API_BOOL_FALSE_TEXTS = ["0", "off", "f", "false", "n", "no"];
+
+function apiBoolean(value, label) {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number" && (value === 0 || value === 1)) return value === 1;
+  if (typeof value === "string") {
+    const text = value.toLowerCase();
+    if (API_BOOL_TRUE_TEXTS.includes(text)) return true;
+    if (API_BOOL_FALSE_TEXTS.includes(text)) return false;
+  }
+  throw new Error(`${label} 값이 올바르지 않습니다(참·거짓).`);
+}
+
+// 열기 때 참·거짓·선택 숫자 입력을 한 번 정규화한 사본을 만든다. 공통 조건 비교와 발급 요청이 같은 값을 쓴다
+function normalizedCheck(check, label) {
+  const seismic = { ...check.seismic };
+  if (Object.prototype.hasOwnProperty.call(seismic, "s5_bedrock_depth_unknown")) {
+    seismic.s5_bedrock_depth_unknown = apiBoolean(seismic.s5_bedrock_depth_unknown, `${label} S5 110% 적용`);
+  }
+  if (seismic.Fa !== undefined && seismic.Fa !== null) {
+    finiteNumber(seismic.Fa, `${label} 단주기 지반증폭계수 Fa`, { min: 0, exclusiveMin: true });
+  }
+  const normalized = { ...check, seismic };
+  if (Object.prototype.hasOwnProperty.call(normalized, "anchor_apply_seismic_cap")) {
+    normalized.anchor_apply_seismic_cap = apiBoolean(normalized.anchor_apply_seismic_cap, `${label} 앵커 내진 상한 적용`);
+  }
+  return normalized;
+}
+
 // 확인서 목록·요청에 쓰는 계산 입력만 확인한다. 나머지 계산 입력 검사는 발급 때 백엔드가 한다
 function validateCheck(check, label) {
   if (!isRecord(check) || !isRecord(check.seismic) || !isRecord(check.stud)) throw new Error(`${label} 계산 입력 형식이 올바르지 않습니다.`);
@@ -117,7 +150,7 @@ function validateCheck(check, label) {
   }
   finiteNumber(check.live_load_kN_m2, `${label} 활하중`, { min: 0 });
   if (!DESIGN_CASES.includes(check.design_case)) throw new Error(`${label} 검토 구분 값이 올바르지 않습니다.`);
-  return check;
+  return normalizedCheck(check, label);
 }
 
 function zoneFactorPrintable(value) {
@@ -603,6 +636,7 @@ function registerCertificateHandlers({
 }
 
 module.exports = {
+  apiBoolean,
   LOGO_MAX_BYTES,
   LOGO_MAX_SIDE_PX,
   PROJECT_FORMAT,

@@ -406,6 +406,38 @@ function isCheckPayload(value: unknown): value is WallCheckPayload {
   );
 }
 
+// 참·거짓 입력을 백엔드 API(pydantic v2 bool 변환)와 같은 규칙으로 boolean 으로 바꾼다(IPC certificate-ipc.cjs apiBoolean 과 같은 규칙).
+// 받는 값: true·false, 숫자 0·1, 대소문자 무관 "0"·"off"·"f"·"false"·"n"·"no"·"1"·"on"·"t"·"true"·"y"·"yes"(앞뒤 공백 없음). 그 밖은 예외
+const apiBoolTrueTexts = ["1", "on", "t", "true", "y", "yes"];
+const apiBoolFalseTexts = ["0", "off", "f", "false", "n", "no"];
+
+export function apiBoolean(value: unknown, label: string): boolean {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number" && (value === 0 || value === 1)) return value === 1;
+  if (typeof value === "string") {
+    const text = value.toLowerCase();
+    if (apiBoolTrueTexts.includes(text)) return true;
+    if (apiBoolFalseTexts.includes(text)) return false;
+  }
+  throw new Error(`${label} 값이 올바르지 않습니다(참·거짓).`);
+}
+
+// 열 때 참·거짓·선택 숫자 입력을 한 번 정규화한다. 이후 공통 조건 비교·발급 요청은 정규화된 값을 쓴다(item 301 Codex 3차)
+function normalizedCheckPayload(check: WallCheckPayload, label: string): WallCheckPayload {
+  const seismic: Record<string, unknown> = { ...check.seismic };
+  if (Object.prototype.hasOwnProperty.call(seismic, "s5_bedrock_depth_unknown")) {
+    seismic.s5_bedrock_depth_unknown = apiBoolean(seismic.s5_bedrock_depth_unknown, `${label} S5 110% 적용`);
+  }
+  if (seismic.Fa !== undefined && seismic.Fa !== null && !(isFiniteNumber(seismic.Fa) && seismic.Fa > 0)) {
+    throw new Error(`${label} 단주기 지반증폭계수 Fa 값이 올바르지 않습니다.`);
+  }
+  const normalized: Record<string, unknown> = { ...check, seismic };
+  if (Object.prototype.hasOwnProperty.call(normalized, "anchor_apply_seismic_cap")) {
+    normalized.anchor_apply_seismic_cap = apiBoolean(normalized.anchor_apply_seismic_cap, `${label} 앵커 내진 상한 적용`);
+  }
+  return normalized as unknown as WallCheckPayload;
+}
+
 // 프로젝트 파일을 화면 상태로 바꾼다. 형식이 다르면 예외(silent 실패 금지)
 export function parseCertificateProject(value: unknown): { info: CertificateInfoDraft; rows: CertificateRowDraft[] } {
   if (!isRecord(value) || value.format !== "kcc-certificate" || value.version !== 1) {
@@ -435,7 +467,8 @@ export function parseCertificateProject(value: unknown): { info: CertificateInfo
     if (!calculationModes.includes(row.calculationMode as CalculationMode)) throw new Error(`${index + 1}행 계산 모드가 올바르지 않습니다.`);
     // 목록 표시값은 파일의 summary 가 아니라 계산 입력에서 다시 만든다. 높이는 발급과 같은 규칙(Q17)으로
     // 백엔드가 산정할 때까지 미산정(null)이다(산정 모드의 저장 입력 높이를 결과처럼 보이지 않게, Codex 5차)
-    return certificateRowDraft(row.check, row.calculationMode as CalculationMode, String(row.runner ?? ""), null);
+    const check = normalizedCheckPayload(row.check, `${index + 1}행`);
+    return certificateRowDraft(check, row.calculationMode as CalculationMode, String(row.runner ?? ""), null);
   });
   return { info: parsedInfo, rows };
 }

@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { registerHooks } from "node:module";
 import ts from "typescript";
+import { createRequire } from "node:module";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const rendererDir = path.resolve(here, "..");
@@ -69,6 +70,7 @@ registerHooks({
 });
 
 
+const ipc = createRequire(import.meta.url)(path.join(rendererDir, "electron/certificate-ipc.cjs"));
 const certificate = await import(pathToFileURL(path.join(srcDir, "lib/certificate.ts")).href);
 const base = JSON.parse(readFileSync(process.argv[2], "utf8"));
 delete base._source;
@@ -333,18 +335,55 @@ const commonCases = {};
 {
   const casesFile = path.join(path.dirname(process.argv[2]), "common_condition_cases.json");
   const { cases } = JSON.parse(readFileSync(casesFile, "utf8"));
+  // 저장 파일 행을 만든 뒤 seismic 원값(숫자·문자열 플래그 포함)을 그대로 넣고, 실제 열기 경로
+  // (IPC validateProject → 화면 parseCertificateProject)를 거쳐 비교한다(Codex 3차)
   const buildRow = ({ patch, omit }) => {
     const seismic = { ...base.seismic, ...patch };
     for (const key of omit) delete seismic[key];
-    return certificate.certificateRowDraft({ ...base, seismic }, "anchorHeight", "77x40x0.8", 2950);
+    return { check: { ...base, seismic }, calculationMode: "anchorHeight", runner: "77x40x0.8" };
   };
   for (const item of cases) {
-    const rows = [buildRow(item.first), buildRow(item.second)];
+    const file = { format: "kcc-certificate", version: 1, appVersion: "0.0.0", info, rows: [buildRow(item.first), buildRow(item.second)] };
+    let opened;
+    try {
+      opened = certificate.parseCertificateProject(ipc.validateProject(JSON.parse(JSON.stringify(file))));
+    } catch (error) {
+      let screenError = null;
+      try { certificate.parseCertificateProject(JSON.parse(JSON.stringify(file))); } catch (inner) { screenError = inner.message; }
+      commonCases[item.name] = { openError: error.message, screenOpenError: screenError };
+      continue;
+    }
+    // 산정 뒤 상태(높이 있음)로 차단 사유를 본다
+    const rows = certificate.withEvaluatedHeights(opened.rows, opened.rows.map(() => ({ height_mm: 2950, overall_ok: true })));
     commonCases[item.name] = {
       mismatch: certificate.rowsCommonConditionMismatch(rows),
       blockerKeys: certificate.certificateExportBlockers(info, rows, settings).map((blocker) => blocker.key),
+      s5: rows.map((row) => row.check.seismic.s5_bedrock_depth_unknown ?? null),
     };
   }
+}
+
+// 참·거짓 변환 표(화면 apiBoolean·IPC apiBoolean). pytest 가 pydantic bool 변환과 값별로 대조한다(Codex 3차)
+const boolSamples = [true, false, 0, 1, 2, -1, 0.5, 1.0, "true", "false", "True", "FALSE", "TRUE", " true", "true ", "1", "0", "yes", "no", "Yes", "on", "off", "t", "f", "y", "n", "", "none", null, [], {}];
+const boolTable = boolSamples.map((value) => {
+  const run = (fn) => { try { return fn(value, "시험"); } catch { return "ERR"; } };
+  return { value, screen: run(certificate.apiBoolean), ipc: run(ipc.apiBoolean) };
+});
+// 서명 설정 읽기: 결과는 설정 자리에만, 작업 결과 문구는 그대로(Codex 3차)
+const settingsLoad = {};
+{
+  const runLoad = async (bridge, cancelled = false) => {
+    useCertificateStore.getState().setMessage("프로젝트 저장 완료: 최근.kccc.json");
+    const seen = { settings: "unset", error: "unset" };
+    await actions.loadSettingsAction({ bridge, isCancelled: () => cancelled, setSettings: (value) => { seen.settings = value; }, setSettingsError: (text) => { seen.error = text; } });
+    return { ...seen, message: useCertificateStore.getState().message };
+  };
+  settingsLoad.ok = await runLoad({ loadCertificateSettings: async () => ({ success: true, settings, logoPngBase64: null }) });
+  settingsLoad.fail = await runLoad({ loadCertificateSettings: async () => ({ success: false, error: "서명 설정 읽기 실패: 파일 손상" }) });
+  settingsLoad.reject = await runLoad({ loadCertificateSettings: async () => { throw new Error("No handler registered"); } });
+  settingsLoad.cancelled = await runLoad({ loadCertificateSettings: async () => ({ success: false, error: "x" }) }, true);
+  settingsLoad.noBridge = await runLoad(undefined);
+  useCertificateStore.getState().reset();
 }
 
 const out = {
@@ -353,6 +392,8 @@ const out = {
   faBothExplicit: certificate.commonConditionMismatch(withSeismic({ Fa: 1.2 }), withSeismic({ Fa: 1.3 })),
   faWithinTolerance: certificate.commonConditionMismatch(withSeismic({ Fa: 1.4 }), withSeismic({ Fa: 1.4 + 5e-10 })),
   commonCases,
+  boolTable,
+  settingsLoad,
   invisibleSignature: certificate.signatureComplete({ ...settings, engineerName: "\u200b\ufeff" }),
   invisibleTexts: ["\u2800", "\u3164", "\u115f\u1160", "\uffa0", "\u2800 \u3164", "·", "-"].map((value) => certificate.hasVisibleText(value)),
   visibleTexts: ["홍", "A", "1", "\u3164홍"].map((value) => certificate.hasVisibleText(value)),
