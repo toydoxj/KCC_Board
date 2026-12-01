@@ -152,3 +152,47 @@ def test_codex_review_rules() -> None:
     "stud": base["stud"]["spec"], "spacingMm": base["spacing_mm"], "heightMm": None, "anchorSpacingMm": base["anchor_spacing_mm"],
     "overallOk": None,
   }
+
+
+def test_missing_overview_fields() -> None:
+  # 개요 빈 칸(채움 글자만 있는 칸 포함)을 이름으로 알린다. 백엔드 MISSING_FIELD 와 같은 칸(item 301)
+  assert OUT["missingOverview"] == [[], ["공사명", "위치"], ["공사명", "위치", "구조형식"]]
+  empty, two = OUT["missingOverviewMessage"]
+  assert empty is None
+  assert two == "건축물 개요(공사명·위치)를 입력해야 HWPX 를 저장할 수 있음."
+
+
+def test_zone_input_notice_without_rounding() -> None:
+  # 0.01 단위가 아니면 입력값을 그대로 보여 주며 알린다. 반올림 값은 내지 않는다(item 301)
+  ok_011, ok_007, third, milli, zero, nan, over = OUT["zoneInputNotice"]
+  assert ok_011 is None and ok_007 is None
+  assert "입력값 0.176" in third and "0.01 단위" in third
+  assert "0.18" not in third
+  for message in (milli, zero, nan, over):
+    assert message is not None and "0.01 단위" in message
+
+
+def test_panel_export_button_follows_overview() -> None:
+  panel = OUT["panel"]
+  assert panel["filled"]["disabled"] is False and panel["filled"]["overviewBlocker"] is None
+  empty = panel["emptyOverview"]
+  assert empty["disabled"] is True
+  assert empty["overviewBlocker"] == "건축물 개요(공사명·위치)를 입력해야 HWPX 를 저장할 수 있음."
+  assert panel["zoneThird"]["disabled"] is True
+  assert panel["zoneThird"]["zoneInputNotice"].startswith("입력값 0.176")
+
+
+def test_panel_message_renders_next_to_export_button() -> None:
+  # 거부 문구가 패널 끝(목록 표 아래)이 아니라 저장 버튼과 개요 입력칸 사이에 나온다(item 301)
+  rejected = OUT["panel"]["rejected"]
+  assert rejected["message"] == "건축물 개요 입력이 비어 있습니다."
+  assert rejected["buttonIndex"] < rejected["messageIndex"] < rejected["firstFieldIndex"] < rejected["tableIndex"]
+  assert OUT["panel"]["filled"]["messageIndex"] == -1
+
+
+def test_panel_wording_has_no_reserved_terms() -> None:
+  # 새 화면 문구에 내부 검토 유보 표현을 쓰지 않는다
+  texts = [*OUT["missingOverviewMessage"][1:], *(m for m in OUT["zoneInputNotice"] if m)]
+  for text in texts:
+    for word in ("확인필요", "확인 필요", "근거 없음", "미검증", "초안", "보류", "확정 필요", "주의"):
+      assert word not in text
