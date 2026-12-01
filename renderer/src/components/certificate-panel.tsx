@@ -41,7 +41,7 @@ const modeLabels = { heightCheck: "높이 검토", maxHeight: "최대높이 산�
 // 행 추가는 결과 영역 「확인서 목록에 추가」 버튼(page.tsx)이 한다. 발급 조건 최종 검사는 백엔드가 한다.
 export function CertificatePanel({ canAdd, onAdd }: { canAdd: boolean; onAdd: () => void }) {
   const store = useCertificateStore();
-  const { info, rows, settings, message, messageSeq } = store;
+  const { info, rows, settings, message, messageSeq, loadStatus } = store;
   const [settingsOpen, setSettingsOpen] = useState(false);
   // 진행 중인 작업. 진행 중에는 열기·저장·HWPX 버튼을 모두 꺼서 연속 클릭으로 결과가 엇갈리지 않게 한다
   const [busy, setBusy] = useState<BusyAction>(null);
@@ -149,6 +149,10 @@ export function CertificatePanel({ canAdd, onAdd }: { canAdd: boolean; onAdd: ()
         {blockers.map((blocker) => (
           <p key={`${blocker.key}-${blocker.text}`} className="input-warning mb-3" role="status" data-certificate-blocker={blocker.key}>{blocker.text}</p>
         ))}
+        {/* 목록 높이 산정 상태는 작업 결과와 따로 둔다. 포커스를 옮기지 않고 읽기만 알린다(Codex 2차) */}
+        <div aria-live="polite" data-certificate-load-status>
+          {loadStatus ? <p className="input-warning mb-3">{loadStatus}</p> : null}
+        </div>
         <div aria-live="polite" data-certificate-result>
           {message ? (
             <p key={messageSeq} ref={messageRef} tabIndex={-1} className="mb-3 rounded-md border border-border bg-muted px-3 py-2 text-sm outline-none" data-certificate-message>

@@ -19,6 +19,10 @@ interface CertificateState {
   message: string | null;
   // setMessage 마다 늘어나는 번호. 같은 문구가 다시 나와도 결과 자리를 새로 알린다(item 301 Codex 1차)
   messageSeq: number;
+  // 열어 온 목록의 높이 산정 상태(산정 중·산정 실패). 저장·발급 결과 문구(message)와 따로 둔다.
+  // 늦게 온 산정 응답이 더 최근 작업 결과를 지우지 않게 한다(item 301 Codex 2차)
+  loadStatus: string | null;
+  setLoadStatus: (status: string | null) => void;
   setInfo: (patch: Partial<CertificateInfoDraft>) => void;
   setRunnerDraft: (runner: string) => void;
   addRow: (row: CertificateRowDraft) => void;
@@ -44,6 +48,8 @@ export const useCertificateStore = create<CertificateState>((set, get) => ({
   logoPngBase64: null,
   message: null,
   messageSeq: 0,
+  loadStatus: null,
+  setLoadStatus: (loadStatus) => set({ loadStatus }),
   setInfo: (patch) => set((state) => ({ info: { ...state.info, ...patch } })),
   setRunnerDraft: (runnerDraft) => set({ runnerDraft }),
   addRow: (row) => set((state) => ({ rows: [...state.rows, row] })),
@@ -71,5 +77,5 @@ export const useCertificateStore = create<CertificateState>((set, get) => ({
   },
   setSettings: (settings, logoPngBase64) => set({ settings, logoPngBase64 }),
   setMessage: (message) => set((state) => ({ message, messageSeq: state.messageSeq + 1 })),
-  reset: () => set((state) => ({ info: emptyCertificateInfo, rows: [], runnerDraft: "", message: null, projectLoadId: state.projectLoadId + 1 })),
+  reset: () => set((state) => ({ info: emptyCertificateInfo, rows: [], runnerDraft: "", message: null, loadStatus: null, projectLoadId: state.projectLoadId + 1 })),
 }));
