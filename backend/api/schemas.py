@@ -18,6 +18,12 @@ from backend.engine.constants import (
   GRAVITY,
   STANDARD_SCREW_COUNT,
 )
+from backend.certificate.config import (
+  CERTIFICATE_ROUND_NO_MAX,
+  CERTIFICATE_SEISMIC_ZONE_FACTOR_MAX,
+  CERTIFICATE_SEISMIC_ZONE_FACTOR_MIN,
+)
+from backend.certificate.format import zone_factor_printable
 from backend.engine.anchor import AnchorResolution
 from backend.engine.models import (
   AnchorLoadRow,
@@ -530,4 +536,69 @@ class AnchorProductCatalogData(ApiModel):
 class AnchorProductListResponse(ApiModel):
   success: Literal[True] = True
   data: AnchorProductCatalogData
+  error: None = None
+
+
+# --- 비구조요소 구조안전확인서 HWPX 내보내기 (item 295) ---
+
+
+class CertificateRowPayload(ApiModel):
+  check: WallCheckRequestPayload
+  calculation_mode: Literal["heightCheck", "maxHeight", "anchorHeight"]
+  runner: str = Field(max_length=100)
+
+
+class CertificateInfoPayload(ApiModel):
+  # 빈 값·범위는 backend/certificate/model.validate_document 가 화면용 코드(MISSING_FIELD)로 거부한다
+  round_no: int = Field(ge=1, le=CERTIFICATE_ROUND_NO_MAX)
+  project_name: str = Field(max_length=200)
+  project_location: str = Field(max_length=200)
+  structure_type: str = Field(max_length=100)
+  importance_class: Literal["특", "1", "2", "3"]
+  seismic_zone_factor: float = Field(
+    ge=CERTIFICATE_SEISMIC_ZONE_FACTOR_MIN, le=CERTIFICATE_SEISMIC_ZONE_FACTOR_MAX, allow_inf_nan=False
+  )
+
+  @field_validator("seismic_zone_factor")
+  @classmethod
+  def _zone_factor_step(cls, value: float) -> float:
+    # 확인서 인쇄 자릿수(0.01) 그대로여야 한다(0.001 → 인쇄 0.00 방지, Codex 4차)
+    if not zone_factor_printable(value):
+      raise ValueError("지진구역계수는 0.01 단위여야 합니다.")
+    return value
+
+
+class CertificateRequestPayload(ApiModel):
+  info: CertificateInfoPayload
+  rows: list[CertificateRowPayload]
+  # 서명은 받지 않는다(앱 서명 설정 파일에서 읽음, backend/certificate/settings.py)
+
+
+class CertificateRowsPayload(ApiModel):
+  """확인서 목록 표시 높이 산정 요청(프로젝트 열기, Codex 5차). 서명·양식 없이 행 계산만 한다."""
+
+  rows: list[CertificateRowPayload]
+
+
+class CertificateRowHeightData(ApiModel):
+  height_mm: float
+  overall_ok: bool
+
+
+class CertificateRowsResponse(ApiModel):
+  success: Literal[True] = True
+  data: list[CertificateRowHeightData]
+  error: None = None
+
+
+class CertificateExportData(ApiModel):
+  file_base64: str
+  suggested_file_name: str
+  row_count: int
+  fp_max_kN: float
+
+
+class CertificateExportResponse(ApiModel):
+  success: Literal[True] = True
+  data: CertificateExportData
   error: None = None

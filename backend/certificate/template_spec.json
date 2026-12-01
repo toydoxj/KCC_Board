@@ -1,0 +1,40 @@
+{
+  "_source": "item 295 — 「비구조요소 구조안전확인서」 양식(소유자 원본 사본)을 자리표시 양식으로 바꾸는 규칙. expect 는 원본 hp:t 글 전체이며 범위(scope 표) 안에서 정확히 1번 나와야 한다. 공사 정보·서명 정보 칸은 견본 글을 저장소에 두지 않으려고 표 안 hp:t 순번(at, 0부터)·글자 수(length)·끝 글(suffix)로 찾는다",
+  "text": [
+    {"scope": null, "expect": "비구조요소 구조안전확인서 (1차)", "replace": "비구조요소 구조안전확인서 ({{round_no}}차)"},
+    {"scope": "1777125669", "at": 1, "length": 11, "replace": "{{project_name}}"},
+    {"scope": "1777125669", "at": 3, "length": 19, "replace": "{{project_location}}"},
+    {"scope": "1777125669", "at": 5, "length": 11, "replace": "{{structure_type}}"},
+    {"scope": "1777125669", "expect": "중요도 (1)", "replace": "중요도 ({{importance_class}})"},
+    {"scope": "1777125670", "expect": "수평하중 (0.25 kN/㎡)", "replace": "수평하중 ({{live_load_kn_m2}} kN/㎡)"},
+    {"scope": "1777125670", "expect": "(지진구역계수 : 0.11,", "replace": "(지진구역계수 : {{seismic_zone_factor}},"},
+    {"scope": "1777125670", "expect": "0.176", "replace": "{{seismic_s}}"},
+    {"scope": "1777125670", "expect": "S2", "replace": "{{site_class}}"},
+    {"scope": "1777125670", "expect": "1.5", "replace": "{{ip}}"},
+    {"scope": "1777125670", "expect": "1.0", "replace": "{{ap}}"},
+    {"scope": "1777125670", "expect": "2.5", "replace": "{{rp}}"},
+    {"scope": "1777125670", "expect": "2.0", "replace": "{{omega_p}}"},
+    {"scope": "1777125699", "at": 0, "length": 19, "replace": "{{office_address_1}}"},
+    {"scope": "1777125699", "at": 1, "length": 16, "replace": "{{office_address_2}}"},
+    {"scope": "1777125699", "at": 2, "length": 12, "replace": "{{office_phone}}"},
+    {"scope": "1777125699", "at": 3, "length": 7, "replace": "{{engineer_title}}"},
+    {"scope": "1777125699", "at": 4, "length": 15, "suffix": "(인)", "replace": "{{engineer_name}}   (인)"}
+  ],
+  "scripts": [
+    {"expect": "F_p = {0.4a_p S_DS W_P} over {R_p / I_p } left(1+2 z overh right) = 0.340 kN", "replace": "F_p = {0.4a_p S_DS W_P} over {R_p / I_p } left(1+2 z overh right) = @@fp_base_kn@@ kN"},
+    {"expect": "LE F_p = 1.6S_DS I_P W_p ", "replace": "LE F_p = 1.6S_DS I_P W_p = @@fp_upper_kn@@ kN", "width_add": 3200},
+    {"expect": "GE F_p = 0.3S_DS I_P W_p ", "replace": "GE F_p = 0.3S_DS I_P W_p = @@fp_lower_kn@@ kN", "width_add": 3200},
+    {"expect": "F_a = 1.4", "replace": "F_a = @@fa@@"},
+    {"expect": "S_DS = 0.4", "replace": "S_DS = @@sds@@"}
+  ],
+  "_add_equations": "기본식 값(@@fp_base_kn@@)과 상·하한 적용 뒤 최종값(@@fp_kn@@)을 나눠 적는다. 하한 지배 때 기본식 = 최종값 등식이 틀리지 않게 하한식 줄 뒤에 최종값 수식을 더한다(Codex 1차 검수). 상·하한식 줄에도 수치(@@fp_upper_kn@@·@@fp_lower_kn@@)를 적어 기본식 → 최종값 이유가 지면에 보이게 한다(VERIFY 주의). width_add 는 늘어난 수식 글에 맞춰 수식 상자 폭(HWPUNIT)을 늘리는 값",
+  "add_equations": [
+    {"after_script": "GE F_p = 0.3S_DS I_P W_p = @@fp_lower_kn@@ kN", "tabs": 2, "script": "THEREFORE ~F_p = @@fp_kn@@ kN"}
+  ],
+  "prototype_row": {
+    "expect": ["75S45-08", "450", "6450", "77x40x0.8", "300"],
+    "keys": ["row.stud", "row.spacing_mm", "row.height_mm", "row.runner", "row.anchor_spacing_mm"]
+  },
+  "sample_row_count": 5,
+  "content_title": "비구조요소 구조안전확인서"
+}

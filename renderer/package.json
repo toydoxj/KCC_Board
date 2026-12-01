@@ -32,6 +32,10 @@
       {
         "from": "../data/seed",
         "to": "data/seed"
+      },
+      {
+        "from": "../data/templates",
+        "to": "data/templates"
       }
     ],
     "win": {

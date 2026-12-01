@@ -10,7 +10,10 @@ import { CalculationReport, type CalculationReportData, type ReportAnchorProduct
 import { StructurePreview } from "@/components/structure-preview";
 import { InputWorkspace } from "@/components/input-workspace";
 import { SummaryReport } from "@/components/summary-report";
-import { governingHeight } from "@/lib/height-review";
+import { governingHeight, heightReview } from "@/lib/height-review";
+import { CertificatePanel } from "@/components/certificate-panel";
+import { certificateMaxRows, certificateRowDraft, commonConditionLabels, commonConditionMismatch } from "@/lib/certificate";
+import { useCertificateStore } from "@/store/certificate-store";
 import { ResultPanel } from "@/components/result-panel";
 import { Button } from "@/components/ui/button";
 import { Field, inputClassName } from "@/components/ui/field";
@@ -460,6 +463,8 @@ export default function Home() {
   const calculationModeRegister = register("calculationMode");
   const studGroupRegister = register("studGroup");
   const [reportData, setReportData] = useState<CalculationReportData | null>(null);
+  // 확인서 행 추가용: 마지막 계산에 쓴 입력값(산정 모드는 지배 높이로 다시 계산한 값, item 295)
+  const lastCheckedValues = useRef<CheckFormValues | null>(null);
   // PDF 출력 전 화면 경고(소유자 결정 2026-11-26): 유보 문구가 있는 필드 목록. 문서에는 원문 그대로 인쇄됨
   // 실제로 인쇄되는 필드만: 인쇄용 DOM(.print-report·.print-summary)의 텍스트에 원문이 있는지로 판별
   const printReportRef = useRef<HTMLDivElement | null>(null);
@@ -580,6 +585,7 @@ export default function Home() {
     setChecking(true);
     setResult(null);
     setReportData(null);
+    lastCheckedValues.current = null;
     setErrorMessage(null);
     setPdfMessage(null);
     try {
@@ -615,10 +621,12 @@ export default function Home() {
       }
       setResult(nextResult);
       setReportData(createReportData(nextValues, nextResult, catalog?.boards ?? [], catalog?.studs ?? [], anchorProducts));
+      lastCheckedValues.current = nextValues;
     } catch (error: unknown) {
       if (abortController.signal.aborted || sequence !== calculationSequence.current) return;
       setResult(null);
       setReportData(null);
+      lastCheckedValues.current = null;
       setErrorMessage(error instanceof Error ? error.message : "계산을 완료하지 못했습니다.");
     } finally {
       if (sequence === calculationSequence.current) {
@@ -636,6 +644,7 @@ export default function Home() {
     reset(formDefaultsFor(catalog));
     setResult(null);
     setReportData(null);
+    lastCheckedValues.current = null;
     setErrorMessage(null);
     setPdfMessage(null);
   }
@@ -679,6 +688,45 @@ export default function Home() {
     }
   }
 
+  // 현재 결과를 확인서 목록에 넣는다. 최종 발급 조건 검사는 백엔드가 다시 한다(item 295)
+  function handleAddCertificateRow() {
+    const certificate = useCertificateStore.getState();
+    const values = lastCheckedValues.current;
+    if (!result || !values) {
+      certificate.setMessage("계산 결과가 없음. 계산 뒤 추가함.");
+      return;
+    }
+    if (result.design_case !== "seismic") {
+      certificate.setMessage("비내진 결과는 확인서에 넣지 않음(KDS 41 17 00:2022 18.2 지진하중 검토 결과만 넣음).");
+      return;
+    }
+    const runner = certificate.runnerDraft.trim();
+    if (!runner) {
+      certificate.setMessage("러너 규격을 입력함.");
+      return;
+    }
+    if (!heightReview(result, values.calculationMode, values.spanMm).overallOk) {
+      certificate.setMessage("N.G 결과는 확인서에 넣지 않음.");
+      return;
+    }
+    if (certificate.rows.length >= certificateMaxRows) {
+      certificate.setMessage(`확인서 1장에는 ${certificateMaxRows}행까지 넣음.`);
+      return;
+    }
+    const payload = buildPayload(values);
+    if (certificate.rows.length > 0) {
+      const mismatch = commonConditionMismatch(certificate.rows[0].check, payload);
+      if (mismatch.length > 0) {
+        certificate.setMessage(`1행과 공통 조건이 다름: ${mismatch.map((name) => commonConditionLabels[name] ?? name).join(", ")}`);
+        return;
+      }
+    }
+    const heightMm = values.calculationMode === "heightCheck" ? values.spanMm : governingHeight(result);
+    certificate.addRow(certificateRowDraft(payload, values.calculationMode, runner, heightMm));
+    certificate.setRunnerDraft("");
+    certificate.setMessage(`확인서 목록에 ${certificate.rows.length + 1}행 추가함.`);
+  }
+
   function clearCalculationResult() {
     calculationAbort.current?.abort();
     calculationAbort.current = null;
@@ -686,6 +734,7 @@ export default function Home() {
     setChecking(false);
     setResult(null);
     setReportData(null);
+    lastCheckedValues.current = null;
     setPdfMessage(null);
   }
 
@@ -863,6 +912,7 @@ export default function Home() {
             ) : null}
             <ResultPanel result={result} mode={selectedCalculationMode} spanMm={reportData?.geometry.spanMm} />
           </section>
+          <CertificatePanel canAdd={Boolean(result && reportData) && !checking} onAdd={handleAddCertificateRow} />
         </aside>
       </div>
       {reportData ? (
