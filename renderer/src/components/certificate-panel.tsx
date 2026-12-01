@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Trash2 } from "lucide-react";
 
 import { CertificateSettingsDialog } from "@/components/certificate-settings-dialog";
@@ -12,6 +12,8 @@ import {
   CERTIFICATE_TEXT_MAX_LENGTH,
   certificateConfirmMessage,
   certificateInfoRangeError,
+  certificateMissingOverview,
+  certificateMissingOverviewMessage,
   certificateMaxRows,
   certificateProjectFile,
   certificateReservationFields,
@@ -25,6 +27,7 @@ import {
   roundNoMax,
   seismicZoneFactorMax,
   seismicZoneFactorMin,
+  seismicZoneInputNotice,
   seismicZoneNotice,
   signatureComplete,
 } from "@/lib/certificate";
@@ -39,6 +42,7 @@ export function CertificatePanel({ canAdd, onAdd }: { canAdd: boolean; onAdd: ()
   const { info, rows, settings, message } = store;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const messageRef = useRef<HTMLParagraphElement>(null);
   const desktop = typeof window !== "undefined" && Boolean(window.kccBoard?.exportCertificateHwpx);
 
   useEffect(() => {
@@ -54,12 +58,23 @@ export function CertificatePanel({ canAdd, onAdd }: { canAdd: boolean; onAdd: ()
     // 처음 한 번만 읽는다
   }, []);
 
+  // 발급·저장·열기 결과 문구가 바뀌면 버튼 아래 문구 자리를 화면 안으로 옮기고 포커스한다(item 301: 화면 밖 문구로 실패가 안 보이던 문제)
+  useEffect(() => {
+    const target = messageRef.current;
+    if (!message || !target) return;
+    target.scrollIntoView?.({ block: "nearest" });
+    target.focus({ preventScroll: true });
+  }, [message]);
+
   const signatureReady = signatureComplete(settings);
   const zoneNotice = rows.length > 0 ? seismicZoneNotice(rows[0].check.seismic.S, info.seismicZoneFactor) : null;
   const rangeError = certificateInfoRangeError(info);
   const heightsReady = rowsHeightReady(rows);
   const hasNg = rowsHaveNg(rows);
-  const canExport = desktop && signatureReady && heightsReady && !hasNg && rangeError === null && rows.length > 0 && rows.length <= certificateMaxRows && !busy;
+  const missingOverviewMessage = certificateMissingOverviewMessage(certificateMissingOverview(info));
+  const zoneInputNotice = seismicZoneInputNotice(info.seismicZoneFactor);
+  // 개요 빈 칸은 백엔드도 거부한다(MISSING_FIELD). 화면에서 먼저 버튼을 끈다(이중 방어, item 301)
+  const canExport = desktop && signatureReady && missingOverviewMessage === null && heightsReady && !hasNg && rangeError === null && rows.length > 0 && rows.length <= certificateMaxRows && !busy;
 
   async function saveHwpx() {
     if (!settings) return;
@@ -124,9 +139,18 @@ export function CertificatePanel({ canAdd, onAdd }: { canAdd: boolean; onAdd: ()
           </Button>
         </div>
       </div>
-      {!signatureReady ? <p className="input-warning mb-3" role="status">서명 설정(주소·전화·직함·성명)을 입력해야 HWPX 를 저장할 수 있음.</p> : null}
-      {rangeError ? <p className="input-warning mb-3" role="status">{rangeError}</p> : null}
-      {hasNg ? <p className="input-warning mb-3" role="status">N.G 행이 있어 HWPX 를 저장할 수 없음. 해당 행을 삭제하거나 입력을 고쳐 다시 추가함.</p> : null}
+      {/* 저장 차단 안내와 발급·저장 결과 문구를 버튼 바로 아래 한 자리에 모은다(item 301) */}
+      <div data-certificate-status>
+        {!signatureReady ? <p className="input-warning mb-3" role="status" data-certificate-blocker="signature">서명 설정(주소·전화·직함·성명)을 입력해야 HWPX 를 저장할 수 있음.</p> : null}
+        {missingOverviewMessage ? <p className="input-warning mb-3" role="status" data-certificate-blocker="overview">{missingOverviewMessage}</p> : null}
+        {rangeError ? <p className="input-warning mb-3" role="status" data-certificate-blocker="range">{rangeError}</p> : null}
+        {hasNg ? <p className="input-warning mb-3" role="status" data-certificate-blocker="ng">N.G 행이 있어 HWPX 를 저장할 수 없음. 해당 행을 삭제하거나 입력을 고쳐 다시 추가함.</p> : null}
+        {message ? (
+          <p ref={messageRef} tabIndex={-1} className="mb-3 rounded-md border border-border bg-muted px-3 py-2 text-sm outline-none" role="status" aria-live="polite" data-certificate-message>
+            {message}
+          </p>
+        ) : null}
+      </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="공사명"><input className={inputClassName} aria-label="공사명" maxLength={CERTIFICATE_TEXT_MAX_LENGTH.projectName} value={info.projectName} onChange={(e) => store.setInfo({ projectName: e.target.value })} /></Field>
         <Field label="위치"><input className={inputClassName} aria-label="위치" maxLength={CERTIFICATE_TEXT_MAX_LENGTH.projectLocation} value={info.projectLocation} onChange={(e) => store.setInfo({ projectLocation: e.target.value })} /></Field>
@@ -138,7 +162,8 @@ export function CertificatePanel({ canAdd, onAdd }: { canAdd: boolean; onAdd: ()
         </Field>
         <Field label="차수"><input className={inputClassName} aria-label="차수" type="number" min={1} max={roundNoMax} step={1} value={info.roundNo} onChange={(e) => store.setInfo({ roundNo: Math.min(roundNoMax, Math.max(1, Math.trunc(Number(e.target.value) || 1))) })} /></Field>
         <Field label="지진구역계수 Z" help="KDS 41 17 00:2022 3.1(1) — 지진구역 I 0.11, II 0.07">
-          <input className={inputClassName} aria-label="지진구역계수 Z" type="number" step="0.01" min={seismicZoneFactorMin} max={seismicZoneFactorMax} value={info.seismicZoneFactor} onChange={(e) => store.setInfo({ seismicZoneFactor: Number(e.target.value) })} />
+          <input className={inputClassName} aria-label="지진구역계수 Z" aria-invalid={zoneInputNotice !== null} type="number" step="0.01" min={seismicZoneFactorMin} max={seismicZoneFactorMax} value={info.seismicZoneFactor} onChange={(e) => store.setInfo({ seismicZoneFactor: Number(e.target.value) })} />
+          {zoneInputNotice ? <span className="text-xs font-medium text-destructive" role="status" data-zone-input-notice>{zoneInputNotice}</span> : null}
         </Field>
       </div>
       {zoneNotice ? <p className="helper mt-2" role="status">{zoneNotice}</p> : null}
@@ -181,7 +206,6 @@ export function CertificatePanel({ canAdd, onAdd }: { canAdd: boolean; onAdd: ()
         </table>
       </div>
       <p className="helper mt-2">1장에 {certificateMaxRows}행까지 넣음. 저장할 때 행마다 다시 계산하며 N.G 행이 있으면 저장하지 않음.</p>
-      {message ? <p className="mt-2 text-sm" role="status" data-certificate-message>{message}</p> : null}
       {settingsOpen ? (
         <CertificateSettingsDialog
           initial={settings ?? emptyCertificateSettings}

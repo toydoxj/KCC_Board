@@ -268,6 +268,31 @@ export function signatureComplete(settings: CertificateSettings | null): boolean
     .every(hasVisibleText);
 }
 
+// 건축물 개요 필수 칸(백엔드 model.validate_document 의 MISSING_FIELD 와 같은 칸, item 301)
+const overviewFields = [
+  { key: "projectName", label: "공사명" },
+  { key: "projectLocation", label: "위치" },
+  { key: "structureType", label: "구조형식" },
+] as const;
+
+// 비어 있는 개요 칸 이름 목록(화면 순서). 모두 채웠으면 빈 배열
+export function certificateMissingOverview(info: Pick<CertificateInfoDraft, "projectName" | "projectLocation" | "structureType">): string[] {
+  return overviewFields.filter((field) => !hasVisibleText(info[field.key])).map((field) => field.label);
+}
+
+// 개요 빈 칸 안내 문구(저장 버튼 옆 차단 안내). 빈 칸이 없으면 null
+export function certificateMissingOverviewMessage(missing: string[]): string | null {
+  if (missing.length === 0) return null;
+  return `건축물 개요(${missing.join("·")})를 입력해야 HWPX 를 저장할 수 있음.`;
+}
+
+// 지진구역계수 입력칸 옆 안내. 값을 반올림하지 않고 0.01 단위가 아니면 바로 알린다(item 301)
+export function seismicZoneInputNotice(value: number): string | null {
+  if (zoneFactorPrintable(value)) return null;
+  const shown = Number.isFinite(value) ? String(value) : "빈 값";
+  return `입력값 ${shown}: 지진구역계수 Z 는 0.01 단위 ${seismicZoneFactorMin.toFixed(2)}~${seismicZoneFactorMax.toFixed(2)} 로 입력함(지진구역 I 0.11, II 0.07). 지역계수 S 와 다른 값임.`;
+}
+
 // S 와 Z 의 관계 안내(발급은 막지 않음, 소유자 결정 Q10 A)
 export function seismicZoneNotice(S: number, zoneFactor: number): string | null {
   if (!(S > 0) || !(zoneFactor > 0)) return null;

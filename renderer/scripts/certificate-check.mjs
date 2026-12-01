@@ -172,6 +172,42 @@ const fractionalCells = certificate.certificateRowCells(fractionalRow);
 const fractionalSpan = fractionalRow.check.span_mm;
 const roundingCases = [2000.5, 2000.4999, 0.4, 1999.5].map((value) => certificate.formatCertificateMm(value));
 const draftStud = certificate.certificateRowDraft({ ...base, stud: { ...base.stud, spec: "75S 초안" } }, "anchorHeight", "77x40x0.8", 2950);
+// 확인서 패널 정적 렌더(item 301): 개요 빈 칸 → 저장 버튼 꺼짐·안내, 채우면 켜짐, 결과 문구는 버튼 바로 아래
+const { createElement } = await import("react");
+const { renderToStaticMarkup } = await import("react-dom/server");
+const { CertificatePanel } = await import(pathToFileURL(path.join(srcDir, "components/certificate-panel.tsx")).href);
+globalThis.window = { kccBoard: { exportCertificateHwpx: async () => ({ success: true, canceled: true }) } };
+const exportButton = (html) => {
+  const match = html.match(/<button[^>]*title="구조안전확인서 HWPX 저장"[^>]*>/);
+  if (!match) throw new Error("HWPX 저장 버튼을 찾지 못함");
+  return { disabled: /\sdisabled=""/.test(match[0]), index: match.index };
+};
+const renderPanel = (state) => {
+  useCertificateStore.setState({ info, rows: evaluated, settings, logoPngBase64: null, message: null, ...state });
+  // 서버 렌더는 store 초기 상태(getInitialState)를 읽는다. 시험 전용으로 초기 상태 객체에 현재 상태를 덮어쓴다(이 뒤 다른 store 시험 없음)
+  Object.assign(useCertificateStore.getInitialState(), useCertificateStore.getState());
+  const html = renderToStaticMarkup(createElement(CertificatePanel, { canAdd: false, onAdd: () => {} }));
+  const button = exportButton(html);
+  const indexOf = (needle) => html.indexOf(needle);
+  return {
+    disabled: button.disabled,
+    overviewBlocker: html.match(/data-certificate-blocker="overview">([^<]*)</)?.[1] ?? null,
+    zoneInputNotice: html.match(/data-zone-input-notice="?[^>]*>([^<]*)</)?.[1] ?? null,
+    message: html.match(/data-certificate-message="?[^>]*>([^<]*)</)?.[1] ?? null,
+    buttonIndex: button.index,
+    messageIndex: indexOf("data-certificate-message"),
+    firstFieldIndex: indexOf('aria-label="공사명"'),
+    tableIndex: indexOf("data-certificate-rows"),
+  };
+};
+const panel = {
+  filled: renderPanel({}),
+  emptyOverview: renderPanel({ info: { ...info, projectName: "", projectLocation: " \u3164", structureType: "RC" } }),
+  rejected: renderPanel({ info: { ...info, projectName: "" }, message: "건축물 개요 입력이 비어 있습니다." }),
+  zoneThird: renderPanel({ info: { ...info, seismicZoneFactor: 0.176 } }),
+};
+delete globalThis.window;
+
 const out = {
   faDiffers: certificate.commonConditionMismatch(base, withSeismic({ Fa: 1.2 })),
   invisibleSignature: certificate.signatureComplete({ ...settings, engineerName: "\u200b\ufeff" }),
@@ -195,6 +231,15 @@ const out = {
   infoRange: [[999, 1], [1000, 0.11], [0, 0.11], [1, 1.01], [1, 0], [1.5, 0.11], [1, 0.001], [1, 0.01], [1, 0.115], [1, 0.07]].map(
     ([roundNo, seismicZoneFactor]) => certificate.certificateInfoRangeError({ roundNo, seismicZoneFactor }),
   ),
+  // 개요 빈 칸·Z 입력칸 안내(item 301)
+  missingOverview: [
+    certificate.certificateMissingOverview(info),
+    certificate.certificateMissingOverview({ projectName: "", projectLocation: "\u3164", structureType: "RC" }),
+    certificate.certificateMissingOverview({ projectName: "", projectLocation: "", structureType: "" }),
+  ],
+  missingOverviewMessage: [certificate.certificateMissingOverviewMessage([]), certificate.certificateMissingOverviewMessage(["공사명", "위치"])],
+  zoneInputNotice: [0.11, 0.07, 0.176, 0.115, 0, Number.NaN, 1.01].map((value) => certificate.seismicZoneInputNotice(value)),
+  panel,
   runner: row.runner,
   summary: row.summary,
   flow,
