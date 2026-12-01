@@ -5,6 +5,7 @@ import type { CalculationMode } from "./calculation-mode";
 import type { CertificateRowHeight, CertificateRowRequest, WallCheckPayload } from "./api";
 import type { CertificateSettings } from "@/types/electron";
 import { findForbiddenWording } from "./report-wording";
+import visibleTextTable from "./visible-text-ranges.json";
 
 export type ImportanceClass = "특" | "1" | "2" | "3";
 export const importanceClassOptions: ImportanceClass[] = ["특", "1", "2", "3"];
@@ -256,10 +257,29 @@ export function certificateConfirmMessage(fields: CertificateFieldWarning[]) {
 }
 
 // 식별 가능한 글자(문자·숫자, 채움 글자 제외)가 있는지. 백엔드 model._blank 와 같은 규칙
-// 채움 글자: 한글 채움(U+115F·U+1160·U+3164·U+FFA0)·점자 빈칸(U+2800)
-const fillerCharacters = /[\u115f\u1160\u3164\uffa0\u2800]/gu;
+// JS 엔진의 \p{L}·\p{N} 은 Electron 판의 유니코드 표를 따라 백엔드 Python 판과 어긋날 수 있다(Codex 1차, item 301).
+// 그래서 백엔드 _blank 로 만든 범위표(visible-text-ranges.json, backend/tools/gen_visible_text_ranges.py)만 쓴다
+const visibleRanges: ReadonlyArray<readonly [number, number]> = (visibleTextTable.ranges as number[][]).map(([low, high]) => [low, high] as const);
+
+function isVisibleCodePoint(code: number): boolean {
+  let low = 0;
+  let high = visibleRanges.length - 1;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    const [start, end] = visibleRanges[middle];
+    if (code < start) high = middle - 1;
+    else if (code > end) low = middle + 1;
+    else return true;
+  }
+  return false;
+}
+
 export function hasVisibleText(value: string): boolean {
-  return /[\p{L}\p{N}]/u.test(value.replace(fillerCharacters, ""));
+  for (const character of value) {
+    const code = character.codePointAt(0);
+    if (code !== undefined && isVisibleCodePoint(code)) return true;
+  }
+  return false;
 }
 
 export function signatureComplete(settings: CertificateSettings | null): boolean {
@@ -284,6 +304,40 @@ export function certificateMissingOverview(info: Pick<CertificateInfoDraft, "pro
 export function certificateMissingOverviewMessage(missing: string[]): string | null {
   if (missing.length === 0) return null;
   return `건축물 개요(${missing.join("·")})를 입력해야 HWPX 를 저장할 수 있음.`;
+}
+
+// HWPX 저장 버튼을 끄는 사유(버튼 바로 아래에 이 순서로 모두 보인다, item 301 Codex 1차)
+export type CertificateBlockerKey = "signature" | "overview" | "range" | "empty" | "tooMany" | "height" | "common" | "ng";
+export interface CertificateBlocker {
+  key: CertificateBlockerKey;
+  text: string;
+}
+
+// 열어 온 프로젝트도 목록 추가 때와 같은 공통 조건 비교를 한다. 1행과 다른 행 번호와 항목 이름
+export function rowsCommonConditionMismatch(rows: CertificateRowDraft[]): Array<{ rowNumber: number; labels: string[] }> {
+  if (rows.length < 2) return [];
+  const first = rows[0].check;
+  return rows.slice(1).flatMap((row, index) => {
+    const names = commonConditionMismatch(first, row.check);
+    return names.length > 0 ? [{ rowNumber: index + 2, labels: names.map((name) => commonConditionLabels[name] ?? name) }] : [];
+  });
+}
+
+export function certificateExportBlockers(info: CertificateInfoDraft, rows: CertificateRowDraft[], settings: CertificateSettings | null): CertificateBlocker[] {
+  const blockers: CertificateBlocker[] = [];
+  if (!signatureComplete(settings)) blockers.push({ key: "signature", text: "서명 설정(주소·전화·직함·성명)을 입력해야 HWPX 를 저장할 수 있음." });
+  const overview = certificateMissingOverviewMessage(certificateMissingOverview(info));
+  if (overview) blockers.push({ key: "overview", text: overview });
+  const range = certificateInfoRangeError(info);
+  if (range) blockers.push({ key: "range", text: range });
+  if (rows.length === 0) blockers.push({ key: "empty", text: "확인서 목록에 1행 이상 추가해야 HWPX 를 저장할 수 있음." });
+  if (rows.length > certificateMaxRows) blockers.push({ key: "tooMany", text: `확인서 1장에는 ${certificateMaxRows}행까지 넣음. 행을 줄여야 HWPX 를 저장할 수 있음.` });
+  if (!rowsHeightReady(rows)) blockers.push({ key: "height", text: "목록 높이 산정이 끝나야 HWPX 를 저장할 수 있음. 산정에 실패했으면 프로젝트를 다시 엶." });
+  for (const mismatch of rowsCommonConditionMismatch(rows)) {
+    blockers.push({ key: "common", text: `${mismatch.rowNumber}행이 1행과 공통 조건이 다름(${mismatch.labels.join(", ")}). 해당 행을 삭제해야 HWPX 를 저장할 수 있음.` });
+  }
+  if (rowsHaveNg(rows)) blockers.push({ key: "ng", text: "N.G 행이 있어 HWPX 를 저장할 수 없음. 해당 행을 삭제하거나 입력을 고쳐 다시 추가함." });
+  return blockers;
 }
 
 // 지진구역계수 입력칸 옆 안내. 값을 반올림하지 않고 0.01 단위가 아니면 바로 알린다(item 301)

@@ -7,31 +7,33 @@ import { Button } from "@/components/ui/button";
 import { Field, inputClassName } from "@/components/ui/field";
 import { APP_VERSION } from "@/lib/app-info";
 import { evaluateCertificateRows } from "@/lib/api";
-import { loadProjectWithHeights } from "@/lib/certificate-open";
+import {
+  type CertificateBusyAction,
+  createActionGuard,
+  exportHwpxAction,
+  openProjectAction,
+  saveProjectAction,
+  shouldFocusResult,
+} from "@/lib/certificate-actions";
 import {
   CERTIFICATE_TEXT_MAX_LENGTH,
-  certificateConfirmMessage,
-  certificateInfoRangeError,
-  certificateMissingOverview,
-  certificateMissingOverviewMessage,
+  certificateExportBlockers,
   certificateMaxRows,
   certificateProjectFile,
   certificateReservationFields,
   emptyCertificateSettings,
   type ImportanceClass,
   importanceClassOptions,
-  parseCertificateProject,
   certificateRowCells,
-  rowsHaveNg,
-  rowsHeightReady,
   roundNoMax,
   seismicZoneFactorMax,
   seismicZoneFactorMin,
   seismicZoneInputNotice,
   seismicZoneNotice,
-  signatureComplete,
 } from "@/lib/certificate";
 import { useCertificateStore } from "@/store/certificate-store";
+
+type BusyAction = CertificateBusyAction | null;
 
 const modeLabels = { heightCheck: "높이 검토", maxHeight: "최대높이 산정", anchorHeight: "고정못 간격 산정" } as const;
 
@@ -39,91 +41,93 @@ const modeLabels = { heightCheck: "높이 검토", maxHeight: "최대높이 산�
 // 행 추가는 결과 영역 「확인서 목록에 추가」 버튼(page.tsx)이 한다. 발급 조건 최종 검사는 백엔드가 한다.
 export function CertificatePanel({ canAdd, onAdd }: { canAdd: boolean; onAdd: () => void }) {
   const store = useCertificateStore();
-  const { info, rows, settings, message } = store;
+  const { info, rows, settings, message, messageSeq } = store;
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
+  // 진행 중인 작업. 진행 중에는 열기·저장·HWPX 버튼을 모두 꺼서 연속 클릭으로 결과가 엇갈리지 않게 한다
+  const [busy, setBusy] = useState<BusyAction>(null);
   const messageRef = useRef<HTMLParagraphElement>(null);
+  // 마지막으로 작업을 시작한 요소. 결과가 늦게 오면 포커스를 옮길지 이것으로 정한다(Codex 1차)
+  const attemptRef = useRef<{ origin: Element | null } | null>(null);
   const desktop = typeof window !== "undefined" && Boolean(window.kccBoard?.exportCertificateHwpx);
 
   useEffect(() => {
     let cancelled = false;
-    window.kccBoard?.loadCertificateSettings?.().then((response) => {
-      if (cancelled) return;
-      if (response.success) store.setSettings(response.settings ?? null, response.logoPngBase64 ?? null);
-      else store.setMessage(response.error ?? "서명 설정을 읽지 못함.");
-    });
+    window.kccBoard?.loadCertificateSettings?.()
+      .then((response) => {
+        if (cancelled) return;
+        if (response.success) store.setSettings(response.settings ?? null, response.logoPngBase64 ?? null);
+        else store.setMessage(response.error ?? "서명 설정을 읽지 못함.");
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) store.setMessage(`서명 설정 읽기 실패: ${error instanceof Error ? error.message : String(error)}`);
+      });
     return () => {
       cancelled = true;
     };
     // 처음 한 번만 읽는다
   }, []);
 
-  // 발급·저장·열기 결과 문구가 바뀌면 버튼 아래 문구 자리를 화면 안으로 옮기고 포커스한다(item 301: 화면 밖 문구로 실패가 안 보이던 문제)
+  // 결과 문구가 나올 때마다(같은 문구 반복 포함) 결과 자리를 화면 안으로 옮기고 포커스한다(item 301).
+  // 늦은 응답 사이에 사용자가 다른 입력으로 옮겼으면 포커스·스크롤을 하지 않는다(Codex 1차)
   useEffect(() => {
     const target = messageRef.current;
     if (!message || !target) return;
+    const attempt = attemptRef.current;
+    if (!shouldFocusResult(document.activeElement, attempt?.origin ?? null, document.body, attempt !== null)) return;
     target.scrollIntoView?.({ block: "nearest" });
     target.focus({ preventScroll: true });
-  }, [message]);
+    // 이 작업의 결과를 알렸으므로 같은 시작 요소로 다시 판정하도록 시작 요소를 결과 자리로 바꾼다
+    attemptRef.current = { origin: target };
+  }, [message, messageSeq]);
 
-  const signatureReady = signatureComplete(settings);
+  function beginAttempt() {
+    attemptRef.current = { origin: document.activeElement };
+  }
+
   const zoneNotice = rows.length > 0 ? seismicZoneNotice(rows[0].check.seismic.S, info.seismicZoneFactor) : null;
-  const rangeError = certificateInfoRangeError(info);
-  const heightsReady = rowsHeightReady(rows);
-  const hasNg = rowsHaveNg(rows);
-  const missingOverviewMessage = certificateMissingOverviewMessage(certificateMissingOverview(info));
   const zoneInputNotice = seismicZoneInputNotice(info.seismicZoneFactor);
-  // 개요 빈 칸은 백엔드도 거부한다(MISSING_FIELD). 화면에서 먼저 버튼을 끈다(이중 방어, item 301)
-  const canExport = desktop && signatureReady && missingOverviewMessage === null && heightsReady && !hasNg && rangeError === null && rows.length > 0 && rows.length <= certificateMaxRows && !busy;
+  // 개요 빈 칸·0행·높이 미산정·공통 조건 불일치 등은 백엔드도 거부한다. 화면에서 먼저 버튼을 끈다(이중 방어, item 301)
+  const blockers = certificateExportBlockers(info, rows, settings);
+  const canExport = desktop && blockers.length === 0 && busy === null;
 
-  async function saveHwpx() {
-    if (!settings) return;
-    const warnings = certificateReservationFields(info, rows, settings);
-    if (warnings.length > 0 && !window.confirm(certificateConfirmMessage(warnings))) return;
-    setBusy(true);
-    store.setMessage(null);
-    try {
-      // 발급(행 재계산·발급 조건 검사)과 저장은 main 이 한 작업으로 한다
-      const saved = await window.kccBoard?.exportCertificateHwpx?.({ project: certificateProjectFile(info, rows, APP_VERSION) });
-      if (!saved) throw new Error("HWPX 저장은 데스크톱 앱에서만 가능함.");
-      if (!saved.success) throw new Error(saved.error ?? "HWPX 를 저장하지 못함.");
-      if (!saved.canceled) store.setMessage(`확인서 저장 완료: ${saved.path ?? "선택한 경로"}`);
-    } catch (error: unknown) {
-      store.setMessage(error instanceof Error ? error.message : String(error));
-    } finally {
-      setBusy(false);
-    }
-  }
+  // 같은 렌더 안의 두 번째 클릭도 막도록 진행 상태는 렌더 밖 guard 가 가진다
+  const guardRef = useRef<ReturnType<typeof createActionGuard> | null>(null);
+  guardRef.current ??= createActionGuard({
+    onBegin: (action) => {
+      beginAttempt();
+      setBusy(action);
+    },
+    onEnd: () => setBusy(null),
+    onError: (text) => useCertificateStore.getState().setMessage(text),
+  });
+  const run = (action: CertificateBusyAction, work: () => Promise<void>) => guardRef.current?.run(action, work);
 
-  async function saveProject() {
-    const response = await window.kccBoard?.saveCertificateProject?.({
-      suggestedFileName: `구조안전확인서_${info.projectName || "프로젝트"}_${info.roundNo}차`,
-      project: certificateProjectFile(info, rows, APP_VERSION),
+  function saveHwpx() {
+    return run("hwpx", async () => {
+      store.setMessage(await exportHwpxAction({
+        bridge: window.kccBoard,
+        project: certificateProjectFile(info, rows, APP_VERSION),
+        warnings: certificateReservationFields(info, rows, settings ?? emptyCertificateSettings),
+        confirm: (text) => window.confirm(text),
+      }));
     });
-    if (!response) store.setMessage("프로젝트 저장은 데스크톱 앱에서만 가능함.");
-    else if (!response.success) store.setMessage(response.error ?? "프로젝트를 저장하지 못함.");
-    else if (!response.canceled) store.setMessage(`프로젝트 저장 완료: ${response.path ?? ""}`);
   }
 
-  async function openProject() {
-    const response = await window.kccBoard?.openCertificateProject?.();
-    if (!response) {
-      store.setMessage("프로젝트 열기는 데스크톱 앱에서만 가능함.");
-      return;
-    }
-    if (!response.success) {
-      store.setMessage(response.error ?? "프로젝트를 열지 못함.");
-      return;
-    }
-    if (response.canceled) return;
-    let project: ReturnType<typeof parseCertificateProject>;
-    try {
-      project = parseCertificateProject(response.project);
-    } catch (error: unknown) {
-      store.setMessage(error instanceof Error ? error.message : String(error));
-      return;
-    }
-    await loadProjectWithHeights(store, project, response.path ?? "", evaluateCertificateRows);
+  function saveProject() {
+    return run("save", async () => {
+      store.setMessage(await saveProjectAction({
+        bridge: window.kccBoard,
+        suggestedFileName: `구조안전확인서_${info.projectName || "프로젝트"}_${info.roundNo}차`,
+        project: certificateProjectFile(info, rows, APP_VERSION),
+      }));
+    });
+  }
+
+  function openProject() {
+    return run("open", async () => {
+      // 높이 산정 결과 문구는 산정 흐름이 따로 낸다(실패도 문구로 남김)
+      await openProjectAction({ bridge: window.kccBoard, store, evaluate: evaluateCertificateRows });
+    });
   }
 
   return (
@@ -131,25 +135,27 @@ export function CertificatePanel({ canAdd, onAdd }: { canAdd: boolean; onAdd: ()
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-base font-semibold">구조안전확인서</h2>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="secondary" onClick={openProject}>프로젝트 열기</Button>
-          <Button type="button" variant="secondary" onClick={saveProject}>프로젝트 저장</Button>
+          <Button type="button" variant="secondary" disabled={busy !== null} onClick={openProject}>{busy === "open" ? "프로젝트 여는 중" : "프로젝트 열기"}</Button>
+          <Button type="button" variant="secondary" disabled={busy !== null} onClick={saveProject}>{busy === "save" ? "프로젝트 저장 중" : "프로젝트 저장"}</Button>
           <Button type="button" variant="secondary" onClick={() => setSettingsOpen(true)}>서명 설정</Button>
           <Button type="button" disabled={!canExport} onClick={saveHwpx} title="구조안전확인서 HWPX 저장">
-            {busy ? "HWPX 저장 중" : "HWPX 저장"}
+            {busy === "hwpx" ? "HWPX 저장 중" : "HWPX 저장"}
           </Button>
         </div>
       </div>
-      {/* 저장 차단 안내와 발급·저장 결과 문구를 버튼 바로 아래 한 자리에 모은다(item 301) */}
+      {/* 저장 차단 사유와 발급·저장·열기 결과 문구를 버튼 바로 아래 한 자리에 모은다(item 301).
+          결과 자리(aria-live)는 늘 붙어 있고, 결과마다 key 를 바꿔 같은 문구도 다시 알린다(Codex 1차) */}
       <div data-certificate-status>
-        {!signatureReady ? <p className="input-warning mb-3" role="status" data-certificate-blocker="signature">서명 설정(주소·전화·직함·성명)을 입력해야 HWPX 를 저장할 수 있음.</p> : null}
-        {missingOverviewMessage ? <p className="input-warning mb-3" role="status" data-certificate-blocker="overview">{missingOverviewMessage}</p> : null}
-        {rangeError ? <p className="input-warning mb-3" role="status" data-certificate-blocker="range">{rangeError}</p> : null}
-        {hasNg ? <p className="input-warning mb-3" role="status" data-certificate-blocker="ng">N.G 행이 있어 HWPX 를 저장할 수 없음. 해당 행을 삭제하거나 입력을 고쳐 다시 추가함.</p> : null}
-        {message ? (
-          <p ref={messageRef} tabIndex={-1} className="mb-3 rounded-md border border-border bg-muted px-3 py-2 text-sm outline-none" role="status" aria-live="polite" data-certificate-message>
-            {message}
-          </p>
-        ) : null}
+        {blockers.map((blocker) => (
+          <p key={`${blocker.key}-${blocker.text}`} className="input-warning mb-3" role="status" data-certificate-blocker={blocker.key}>{blocker.text}</p>
+        ))}
+        <div aria-live="polite" data-certificate-result>
+          {message ? (
+            <p key={messageSeq} ref={messageRef} tabIndex={-1} className="mb-3 rounded-md border border-border bg-muted px-3 py-2 text-sm outline-none" data-certificate-message>
+              {message}
+            </p>
+          ) : null}
+        </div>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="공사명"><input className={inputClassName} aria-label="공사명" maxLength={CERTIFICATE_TEXT_MAX_LENGTH.projectName} value={info.projectName} onChange={(e) => store.setInfo({ projectName: e.target.value })} /></Field>
@@ -171,7 +177,7 @@ export function CertificatePanel({ canAdd, onAdd }: { canAdd: boolean; onAdd: ()
         <Field label="추가할 행의 러너 규격">
           <input className={inputClassName} aria-label="러너 규격" maxLength={CERTIFICATE_TEXT_MAX_LENGTH.runner} placeholder="예: 77x40x0.8" value={store.runnerDraft} onChange={(e) => store.setRunnerDraft(e.target.value)} />
         </Field>
-        <Button type="button" variant="secondary" disabled={!canAdd} onClick={onAdd}>확인서 목록에 추가</Button>
+        <Button type="button" variant="secondary" disabled={!canAdd} onClick={() => { beginAttempt(); onAdd(); }}>확인서 목록에 추가</Button>
       </div>
       <div className="mt-4 overflow-x-auto">
         <table className="summary-table w-full text-sm" data-certificate-rows>
@@ -212,6 +218,7 @@ export function CertificatePanel({ canAdd, onAdd }: { canAdd: boolean; onAdd: ()
           onClose={() => setSettingsOpen(false)}
           onSaved={(saved, logo) => {
             store.setSettings(saved, logo);
+            beginAttempt();
             store.setMessage("서명 설정 저장 완료");
             setSettingsOpen(false);
           }}

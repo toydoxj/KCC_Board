@@ -194,5 +194,112 @@ def test_panel_wording_has_no_reserved_terms() -> None:
   # 새 화면 문구에 내부 검토 유보 표현을 쓰지 않는다
   texts = [*OUT["missingOverviewMessage"][1:], *(m for m in OUT["zoneInputNotice"] if m)]
   for text in texts:
-    for word in ("확인필요", "확인 필요", "근거 없음", "미검증", "초안", "보류", "확정 필요", "주의"):
+    for word in FORBIDDEN_UI_WORDS:
+      assert word not in text
+
+
+# ---- item 301 Codex 1차 수정 ----
+
+FORBIDDEN_UI_WORDS = ("확인필요", "확인 필요", "근거 없음", "미검증", "초안", "보류", "확정 필요", "주의")
+
+
+def test_export_result_text_for_every_path() -> None:
+  # HWPX 저장: 성공·API 거부·네트워크 오류·취소·파일 쓰기 실패·IPC 거부·브리지 없음·확인 창 취소가 모두 문구를 낸다
+  paths = OUT["actionPaths"]
+  assert paths["exportOk"] == "확인서 저장 완료: C:/a.hwpx"
+  assert paths["exportApiReject"].endswith("건축물 개요 입력이 비어 있습니다.")
+  assert paths["exportNetwork"] == "확인서 저장 실패: fetch failed"
+  assert paths["exportCancel"] == "HWPX 저장을 취소함."
+  assert "EACCES" in paths["exportWrite"]
+  assert paths["exportIpcReject"].startswith("HWPX 저장 실패: No handler registered")
+  assert paths["exportNoError"] == "HWPX 저장 실패."
+  assert paths["exportNoBridge"] == "HWPX 저장은 데스크톱 앱에서만 가능함."
+  # 유보 문구 확인 창에서 취소하면 발급을 부르지 않고 취소 문구를 낸다
+  assert paths["exportConfirmCancel"] == "HWPX 저장을 취소함."
+  assert paths["exportConfirmCalls"] == [1, 0]
+
+
+def test_project_save_result_text_for_every_path() -> None:
+  paths = OUT["actionPaths"]
+  assert paths["saveOk"] == "프로젝트 저장 완료: C:/a.kccc.json"
+  assert paths["saveCancel"] == "프로젝트 저장을 취소함."
+  assert "0.01 단위" in paths["saveZone"]
+  assert "ENOSPC" in paths["saveWrite"]
+  assert paths["saveIpcReject"].startswith("프로젝트 저장 실패: No handler registered")
+  assert paths["saveNoBridge"] == "프로젝트 저장은 데스크톱 앱에서만 가능함."
+
+
+def test_result_sequence_replaces_and_reannounces() -> None:
+  # 성공 뒤 취소면 성공 문구가 남지 않는다. 같은 실패를 두 번 내도 번호가 늘어 다시 알린다
+  sequence = OUT["actionPaths"]["saveSequence"]
+  messages = [message for message, _ in sequence]
+  seqs = [seq for _, seq in sequence]
+  assert messages[0].startswith("프로젝트 저장 완료") and messages[1] == "프로젝트 저장을 취소함."
+  assert messages[2] == messages[3]
+  assert seqs == sorted(set(seqs)) and len(set(seqs)) == 4
+
+
+def test_project_open_result_text_for_every_path() -> None:
+  paths = OUT["actionPaths"]
+  assert paths["openCancel"] == ["프로젝트 열기를 취소함."] * 2
+  assert paths["openIpcReject"][1].startswith("프로젝트 열기 실패: No handler registered")
+  assert paths["openFail"][1] == "확인서 프로젝트 열기 실패: 파일이 너무 큽니다."
+  assert paths["openBad"][1].startswith("프로젝트 열기 실패:") and "형식이 올바르지 않습니다" in paths["openBad"][1]
+  assert paths["openNoBridge"][1] == "프로젝트 열기는 데스크톱 앱에서만 가능함."
+  # 열기 작업은 높이 산정을 기다리지 않고 끝난다(산정 중 문구) → 산정 뒤 완료 문구
+  assert paths["openOk"] == ["프로젝트 열기 완료: c.kccc.json. 목록 높이 산정 중", "프로젝트 열기 완료: c.kccc.json"]
+
+
+def test_result_focus_respects_user_move() -> None:
+  # 늦은 응답 사이에 다른 입력으로 옮겼으면 포커스를 빼앗지 않는다. 작업 전(앱 시작) 문구도 포커스하지 않는다
+  assert OUT["actionPaths"]["focus"] == {
+    "notAttempted": False,
+    "stillOnButton": True,
+    "onBody": True,
+    "noActive": True,
+    "movedToInput": False,
+    "movedToOtherButton": False,
+  }
+
+
+def test_action_guard_blocks_repeated_clicks() -> None:
+  guard = OUT["actionPaths"]["guard"]
+  assert guard["busyDuring"] == "save"
+  assert guard["second"] is False and guard["third"] is False
+  assert guard["firstRan"] is True and guard["again"] is True and guard["afterThrow"] is True
+  assert guard["works"] == 2 and guard["busyAfter"] is None
+  assert "error:작업 실패: boom" in guard["log"]
+
+
+def test_panel_row_blockers_next_to_button() -> None:
+  # 0행·높이 미산정·공통 조건 불일치도 저장 버튼 아래 사유로 보이고 버튼을 끈다
+  panel = OUT["panel"]
+  assert panel["emptyRows"]["disabled"] is True and [key for key, _ in panel["emptyRows"]["blockers"]] == ["empty"]
+  assert panel["pending"]["disabled"] is True and [key for key, _ in panel["pending"]["blockers"]] == ["height"]
+  mismatch = panel["mismatch"]
+  assert mismatch["disabled"] is True
+  assert mismatch["blockers"] == [["common", "2행이 1행과 공통 조건이 다름(지역계수 S). 해당 행을 삭제해야 HWPX 를 저장할 수 있음."]]
+  # 결과 자리(aria-live)는 문구가 없어도 늘 붙어 있다
+  for state in panel.values():
+    assert state["buttonIndex"] < state["resultRegion"] < state["firstFieldIndex"]
+
+
+def test_visible_text_matches_backend_blank() -> None:
+  # 화면 글자 판별이 모든 코드 포인트에서 백엔드 _blank 와 같다(JS 엔진 유니코드 판수와 무관, Codex 1차)
+  from backend.tools.gen_visible_text_ranges import render, table, visible_ranges
+
+  expected = visible_ranges()
+  assert OUT["visibleScan"] == expected
+  committed = (ROOT / "renderer/src/lib/visible-text-ranges.json").read_text(encoding="utf-8")
+  assert committed == render(table()), "Python 유니코드 판이 바뀜 — backend.tools.gen_visible_text_ranges 를 다시 실행할 것"
+  # U+088F(Python 16 미배정)·채움 글자·점자 빈칸은 빈칸, 전각 공백 둘레 글자는 통과
+  assert OUT["visibleSamples"] == [False, False, True, False, True]
+
+
+def test_action_wording_has_no_reserved_terms() -> None:
+  paths = OUT["actionPaths"]
+  texts = [value for key, value in paths.items() if isinstance(value, str) and not key.endswith(("ApiReject", "Network", "Write", "IpcReject", "Zone"))]
+  texts += [text for state in OUT["panel"].values() for _, text in state["blockers"]]
+  for text in texts:
+    for word in FORBIDDEN_UI_WORDS:
       assert word not in text
