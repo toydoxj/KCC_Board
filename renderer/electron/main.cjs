@@ -5,6 +5,11 @@ const { execFile, spawn, spawnSync } = require("node:child_process");
 const { pathToFileURL } = require("node:url");
 const tcp = require("node:net");
 const packageJson = require("../package.json");
+const { createCertificateToken, registerCertificateHandlers, settingsFilePath } = require("./certificate-ipc.cjs");
+const { appOrigins, restrictNavigation } = require("./app-origin.cjs");
+
+// 확인서 발급 비밀값(실행마다 새로 만듦). 백엔드 env 와 main 의 발급 요청 헤더에만 쓰고 렌더러에는 넘기지 않는다
+const certificateToken = createCertificateToken();
 
 // 통일 제목(기술인증 신청명, 2차 심사의견 E-2·B-3). package.json programTitle 단일 기준
 const APP_FULL_TITLE = `${packageJson.programTitle} (KCC Board)`;
@@ -26,6 +31,8 @@ app.on("second-instance", () => {
 });
 
 let backendProcess = null;
+// 확인서 IPC 가 대조하는 메인 창(createWindow 에서 정함)
+let appWindow = null;
 let helpWindow = null;
 const pdfJobs = new Set();
 
@@ -155,6 +162,12 @@ function startBackend() {
         PYTHONPATH: projectRoot,
         KCC_BOARD_REPOSITORY: "json",
         KCC_BOARD_SEED_DIR: path.join(projectRoot, "data", "seed"),
+        // 구조안전확인서 자리표시 양식 폴더(item 295)
+        KCC_BOARD_TEMPLATE_DIR: path.join(projectRoot, "data", "templates"),
+        // 확인서 서명은 이 앱 서명 설정 파일에서만 읽는다(item 295, Codex 2차)
+        KCC_BOARD_CERTIFICATE_SETTINGS: settingsFilePath(app),
+        // 발급 API 는 이 비밀값 헤더가 맞는 요청만 받는다(Codex 3차)
+        KCC_BOARD_CERTIFICATE_TOKEN: certificateToken,
         KCC_BOARD_API_HOST: API_HOST,
         KCC_BOARD_API_PORT: String(apiPort),
         // 백엔드가 부모 소멸(강제 종료 등)을 감지하여 스스로 종료하도록 PID를 전달한다
@@ -425,6 +438,11 @@ async function createWindow() {
     },
   });
 
+  appWindow = mainWindow;
+  mainWindow.on("closed", () => { if (appWindow === mainWindow) appWindow = null; });
+  // 메인 창은 앱 출처 밖으로 이동하거나 새 창을 열 수 없다(preload 브리지 보호, Codex 4차)
+  restrictNavigation(mainWindow.webContents, appOrigins(app.isPackaged), appendBackendLog);
+
   mainWindow.once("ready-to-show", () => {
     if (process.env.KCC_REVIEW_QA_HIDDEN !== "1") mainWindow.show();
   });
@@ -445,6 +463,7 @@ function openHelpWindow() {
     webPreferences: { contextIsolation: true, nodeIntegration: false },
   });
   helpWindow.setMenuBarVisibility(false);
+  restrictNavigation(helpWindow.webContents, appOrigins(app.isPackaged), appendBackendLog);
   helpWindow.on("closed", () => { helpWindow = null; });
   const url = app.isPackaged ? "kcc-board://kcc-board/help" : "http://127.0.0.1:3000/help";
   helpWindow.loadURL(url).catch(error => {
@@ -479,6 +498,10 @@ if (isPrimaryInstance) app.whenReady().then(() => {
   registerRendererProtocol();
   registerApiBaseUrlHandler();
   registerPdfHandler();
+  registerCertificateHandlers({ app, BrowserWindow, dialog, ipcMain, appendLog: appendBackendLog, apiBaseUrl, certificateToken,
+    getMainWindow: () => appWindow,
+    allowedOrigins: appOrigins(app.isPackaged),
+  });
   buildApplicationMenu();
   return createWindow();
 });

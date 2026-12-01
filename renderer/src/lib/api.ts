@@ -245,6 +245,28 @@ export async function checkWall(payload: WallCheckPayload, signal?: AbortSignal)
   });
 }
 
+export interface CertificateRowRequest {
+  check: WallCheckPayload;
+  calculation_mode: "heightCheck" | "maxHeight" | "anchorHeight";
+  runner: string;
+}
+
+export interface CertificateRowHeight {
+  height_mm: number;
+  overall_ok: boolean;
+}
+
+// 확인서 목록 표시 높이를 발급과 같은 규칙(Q17)으로 백엔드에서 산정한다(프로젝트 열기, Codex 5차)
+export async function evaluateCertificateRows(rows: CertificateRowRequest[]): Promise<CertificateRowHeight[]> {
+  return request<CertificateRowHeight[]>("/api/certificate/rows", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ rows }),
+  });
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const apiBaseUrl = await getApiBaseUrl();
   const response = await fetch(`${apiBaseUrl}${path}`, init);

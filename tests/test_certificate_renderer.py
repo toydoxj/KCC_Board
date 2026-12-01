@@ -1,0 +1,154 @@
+"""구조안전확인서 화면 로직 시험 (item 295, Task 6).
+
+renderer/scripts/certificate-check.mjs 로 lib/certificate.ts 를 실행해 기대값과 대조한다.
+화면이 만든 요청 본문을 실제 API 에 보내 백엔드 스키마와 맞는지도 본다. renderer/node_modules 가 없으면 실패한다.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from typing import Any
+
+
+from backend.certificate.config import CERTIFICATE_MAX_ROWS, DEFAULT_SEISMIC_ZONE_FACTOR
+from tests.certificate_fixtures import FIXTURES, ROOT, base_check_payload
+
+SCRIPT = ROOT / "renderer/scripts/certificate-check.mjs"
+
+
+def _run() -> dict[str, Any]:
+  node = shutil.which("node")
+  if node is None or not (ROOT / "renderer/node_modules/typescript").is_dir():
+    raise AssertionError("node 또는 renderer/node_modules 없음 — `cd renderer; npm ci` 후 다시 실행할 것")
+  completed = subprocess.run(
+    [node, str(SCRIPT), str(FIXTURES / "base_check_payload.json")],
+    capture_output=True,
+    check=True,
+    encoding="utf-8",
+    cwd=ROOT / "renderer",
+  )
+  return json.loads(completed.stdout)
+
+
+OUT = _run()
+
+
+def test_common_condition_mismatch() -> None:
+  assert OUT["sameCondition"] == []
+  assert OUT["ipDiffers"] == ["Ip"]
+  assert OUT["zOverHOnly"] == []
+  assert OUT["liveLoadDiffers"] == ["live_load_kN_m2"]
+
+
+def test_reservation_fields_and_signature() -> None:
+  assert OUT["reservation"] == [{"label": "공사명", "value": "시험 공사 확인 필요"}]
+  assert OUT["signatureComplete"] is True
+  assert OUT["signatureIncomplete"] is False
+
+
+def test_seismic_zone_notice() -> None:
+  assert OUT["zoneNoticeOk"] is None
+  assert "KDS 41 17 00:2022 3.2(1)" in OUT["zoneNoticeLow"]
+
+
+def test_info_range_bounds() -> None:
+  ok, round_over, round_zero, zone_over, zone_zero, round_fraction, zone_milli, zone_min, zone_third, zone_007 = OUT["infoRange"]
+  assert ok is None and zone_min is None and zone_007 is None
+  for message in (zone_milli, zone_third):
+    assert "0.01 단위" in message
+  for message in (round_over, round_zero, round_fraction):
+    assert "차수" in message
+  for message in (zone_over, zone_zero):
+    assert "지진구역계수" in message
+
+
+def test_row_draft_and_project_round_trip() -> None:
+  assert OUT["runner"] == "77x40x0.8"
+  assert OUT["summary"] == {"stud": "75S-45-08", "spacingMm": 450, "heightMm": 2950, "anchorSpacingMm": 450, "overallOk": True}
+  round_trip = OUT["projectRoundTrip"]
+  assert round_trip["runner"] == "77x40x0.8"
+  assert round_trip["info"]["projectName"] == "시험 공사 확인 필요"
+  assert round_trip["check"] == base_check_payload()
+  assert "형식이 올바르지 않습니다" in OUT["badProject"]
+
+
+def test_opened_project_height_waits_for_backend() -> None:
+  # 프로젝트를 열면 저장 입력 높이(5000)를 결과처럼 보이지 않고 미산정(null)으로 둔다. 저장 버튼도 꺼짐(Codex 5차)
+  assert OUT["openedHeight"] is None and OUT["openedReady"] is False
+  assert OUT["evaluatedHeight"] == 2950 and OUT["evaluatedReady"] is True
+  assert "행 수" in OUT["heightCountError"]
+  assert OUT["rowRequests"] == [{"calculation_mode": "anchorHeight", "runner": "77x40x0.8"}]
+
+
+def test_open_flow_heights_follow_row_ids() -> None:
+  # Codex 6차: 산정 중 이동·삭제 뒤에도 응답을 행 ID 로 남은 행에 넣고 현재 순서 유지, 저장 가능
+  flow = OUT["flow"]
+  assert flow["pendingMessage"].endswith("목록 높이 산정 중") and flow["pendingReady"] is False
+  assert flow["requested"] == 3
+  # 처음 [5000, 4000, 3000] → 3000 을 위로 → [5000, 3000, 4000] → 5000 삭제 → [3000, 4000]
+  assert flow["afterMoveDelete"] == [[3000, 2850], [4000, 2900]]
+  assert flow["afterMoveDeleteReady"] is True
+  assert flow["afterMoveDeleteMessage"] == "프로젝트 열기 완료: a.kccc.json"
+
+
+def test_open_flow_discards_stale_responses() -> None:
+  flow = OUT["flow"]
+  assert flow["staleSuccessRows"] == [[4000, None]]
+  assert flow["staleSuccessMessage"] == "프로젝트 열기 완료: second.kccc.json. 목록 높이 산정 중"
+  assert flow["secondRows"] == [[4000, 2900]] and flow["secondMessage"] == "프로젝트 열기 완료: second.kccc.json"
+  assert flow["staleFailureMessage"] == "프로젝트 열기 완료: second.kccc.json"
+  assert flow["currentFailureMessage"].startswith("목록 높이 산정 실패: 산정 오류")
+  assert flow["currentFailureReady"] is False
+
+
+def test_open_flow_ng_verdict_follows_row() -> None:
+  # Codex 7차(소유자 Q5): 재계산 N.G 를 그 행에 표시하고, 이동·삭제 뒤에도 표시가 그 행을 따라감
+  flow = OUT["flow"]
+  assert flow["verdictPending"] == ["산정 중", "산정 중"]
+  # [5000, 4000] → 4000 위로 → [4000, 5000]; 응답은 요청 순서(5000 N.G, 4000 O.K)
+  assert flow["verdictAfterMove"] == [[4000, "O.K"], [5000, "N.G"]]
+  assert flow["hasNg"] is True
+  assert flow["verdictAfterSecondMove"] == [[5000, "N.G"], [4000, "O.K"]]
+  assert flow["hasNgAfterDelete"] is False
+
+
+def test_row_cells_use_issued_mm_format() -> None:
+  # 기대값은 서식 함수가 아니라 글로 적는다(Codex 7차)
+  assert OUT["fractionalCells"]["height"] == "2001"
+  assert OUT["fractionalCells"]["spacing"] == "450"
+  assert OUT["fractionalCells"]["anchorSpacing"] == "300"
+  assert OUT["fractionalCells"]["verdict"] == "O.K"
+  # 계산 입력은 원래 정밀도
+  assert OUT["fractionalSpan"] == 2000.6
+  assert OUT["roundingCases"] == ["2001", "2000", "0", "2000"]
+
+
+def test_open_flow_empty_project_skips_evaluation() -> None:
+  flow = OUT["flow"]
+  assert flow["emptyCalled"] is False
+  assert flow["emptyMessage"] == "프로젝트 열기 완료: empty.kccc.json"
+
+
+def test_constants_match_backend() -> None:
+  assert OUT["maxRows"] == CERTIFICATE_MAX_ROWS
+  assert OUT["defaultZone"] == DEFAULT_SEISMIC_ZONE_FACTOR
+
+
+def test_codex_review_rules() -> None:
+  # Codex 검수 반영(Task 8): Fa 직접 입력 비교, 보이지 않는 서명, STUD 규격 유보 문구, 프로젝트 파일 계산 입력 검사
+  assert OUT["faDiffers"] == ["Fa"]
+  assert OUT["invisibleSignature"] is False
+  # 점자 빈칸·한글 채움·기호만 있는 글은 빈칸(백엔드 model._blank 와 같은 규칙, Codex 1차)
+  assert OUT["invisibleTexts"] == [False] * 7
+  assert OUT["visibleTexts"] == [True] * 4
+  assert OUT["studReservation"] == [{"label": "1행 STUD", "value": "75S 초안"}]
+  assert "계산 입력 형식" in OUT["badCheck"]
+  # 차수·지진구역계수 범위(Codex 1차)
+  assert all(message and "올바르지 않습니다" in message for message in OUT["badRange"])
+  base = base_check_payload()
+  assert OUT["summaryFromCheck"] == {
+    "stud": base["stud"]["spec"], "spacingMm": base["spacing_mm"], "heightMm": None, "anchorSpacingMm": base["anchor_spacing_mm"],
+    "overallOk": None,
+  }

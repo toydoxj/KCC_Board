@@ -1,0 +1,23 @@
+{
+  "_source": "item 295 시험용 — 렌더러 기본 입력(page.tsx defaultValues + buildPayload)과 같은 구성, 스터드만 75S-45-08, 지반 S2",
+  "rear_boards": [{"kind": "방화", "thickness": 19}, {"kind": "방화", "thickness": 19}],
+  "front_boards": [{"kind": "방화", "thickness": 19}, {"kind": "방화", "thickness": 19}],
+  "stud": {"stud_type": "C-STUD", "spec": "75S-45-08", "method": "기본"},
+  "design_case": "seismic",
+  "strength_check_mode": "composite",
+  "horizontal_load_kg_m2": 25.4841997961264,
+  "live_load_kN_m2": 0.25,
+  "vertical_load_kN_m": 0,
+  "spacing_mm": 450,
+  "span_mm": 5000,
+  "deflection_limit_denom": 240,
+  "bolt": {"diameter": 3.5, "yield_strength": 340, "pitch": [300, 300, 600], "count": [2, 2, 1]},
+  "seismic": {"S": 0.176, "site_class": "S2", "s5_bedrock_depth_unknown": false, "Ip": 1.5, "z_over_h": 1.0},
+  "omega": 1.5,
+  "anchor_capacity_kN": 0.4,
+  "anchor_spacing_mm": 450,
+  "anchor_product_id": "hilti_x_u",
+  "anchor_embedment_mm": 27,
+  "anchor_concrete_fc_MPa": null,
+  "anchor_apply_seismic_cap": true
+}
