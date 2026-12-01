@@ -17,6 +17,8 @@ interface CertificateState {
   settings: CertificateSettings | null;
   logoPngBase64: string | null;
   message: string | null;
+  // setMessage 마다 늘어나는 번호. 같은 문구가 다시 나와도 결과 자리를 새로 알린다(item 301 Codex 1차)
+  messageSeq: number;
   setInfo: (patch: Partial<CertificateInfoDraft>) => void;
   setRunnerDraft: (runner: string) => void;
   addRow: (row: CertificateRowDraft) => void;
@@ -41,6 +43,7 @@ export const useCertificateStore = create<CertificateState>((set, get) => ({
   settings: null,
   logoPngBase64: null,
   message: null,
+  messageSeq: 0,
   setInfo: (patch) => set((state) => ({ info: { ...state.info, ...patch } })),
   setRunnerDraft: (runnerDraft) => set({ runnerDraft }),
   addRow: (row) => set((state) => ({ rows: [...state.rows, row] })),
@@ -67,6 +70,6 @@ export const useCertificateStore = create<CertificateState>((set, get) => ({
     return true;
   },
   setSettings: (settings, logoPngBase64) => set({ settings, logoPngBase64 }),
-  setMessage: (message) => set({ message }),
+  setMessage: (message) => set((state) => ({ message, messageSeq: state.messageSeq + 1 })),
   reset: () => set((state) => ({ info: emptyCertificateInfo, rows: [], runnerDraft: "", message: null, projectLoadId: state.projectLoadId + 1 })),
 }));

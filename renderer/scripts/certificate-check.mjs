@@ -172,6 +172,92 @@ const fractionalCells = certificate.certificateRowCells(fractionalRow);
 const fractionalSpan = fractionalRow.check.span_mm;
 const roundingCases = [2000.5, 2000.4999, 0.4, 1999.5].map((value) => certificate.formatCertificateMm(value));
 const draftStud = certificate.certificateRowDraft({ ...base, stud: { ...base.stud, spec: "75S 초안" } }, "anchorHeight", "77x40x0.8", 2950);
+// 저장·열기 작업의 모든 결과 경로(item 301 Codex 1차): 가짜 브리지로 성공·취소·거부·오류를 낸다
+const actions = await import(pathToFileURL(path.join(srcDir, "lib/certificate-actions.ts")).href);
+const actionPaths = {};
+{
+  const project = certificate.certificateProjectFile(info, [evaluated[0]], "0.0.0");
+  const exportWith = (exportCertificateHwpx, extra = {}) => actions.exportHwpxAction({ bridge: exportCertificateHwpx === undefined ? undefined : { exportCertificateHwpx }, project, warnings: [], confirm: () => true, ...extra });
+  actionPaths.exportOk = await exportWith(async () => ({ success: true, canceled: false, path: "C:/a.hwpx" }));
+  actionPaths.exportApiReject = await exportWith(async () => ({ success: false, code: "MISSING_FIELD", error: "확인서 저장 실패: 확인서 발급 거부: 건축물 개요 입력이 비어 있습니다." }));
+  actionPaths.exportNetwork = await exportWith(async () => ({ success: false, error: "확인서 저장 실패: fetch failed" }));
+  actionPaths.exportCancel = await exportWith(async () => ({ success: true, canceled: true }));
+  actionPaths.exportWrite = await exportWith(async () => ({ success: false, error: "확인서 저장 실패: EACCES: permission denied" }));
+  actionPaths.exportIpcReject = await exportWith(async () => { throw new Error("No handler registered for 'export-certificate-hwpx'"); });
+  actionPaths.exportNoError = await exportWith(async () => ({ success: false }));
+  actionPaths.exportNoBridge = await exportWith(undefined);
+  let confirmCalls = 0;
+  let exportCalls = 0;
+  actionPaths.exportConfirmCancel = await exportWith(async () => { exportCalls += 1; return { success: true, canceled: false }; }, {
+    warnings: [{ label: "공사명", value: "시험 공사 확인 필요" }],
+    confirm: () => { confirmCalls += 1; return false; },
+  });
+  actionPaths.exportConfirmCalls = [confirmCalls, exportCalls];
+  const saveWith = (saveCertificateProject) => actions.saveProjectAction({ bridge: saveCertificateProject === undefined ? undefined : { saveCertificateProject }, suggestedFileName: "a", project });
+  actionPaths.saveOk = await saveWith(async () => ({ success: true, canceled: false, path: "C:/a.kccc.json" }));
+  actionPaths.saveCancel = await saveWith(async () => ({ success: true, canceled: true }));
+  actionPaths.saveZone = await saveWith(async () => ({ success: false, error: "확인서 프로젝트 저장 실패: 지진구역계수 값이 올바르지 않습니다(0.01 단위 0.01~1.00)." }));
+  actionPaths.saveWrite = await saveWith(async () => ({ success: false, error: "확인서 프로젝트 저장 실패: ENOSPC" }));
+  actionPaths.saveIpcReject = await saveWith(async () => { throw new Error("No handler registered for 'save-certificate-project'"); });
+  actionPaths.saveNoBridge = await saveWith(undefined);
+  // 성공 → 취소 → 같은 실패 두 번: store 문구가 매번 바뀌고 번호가 늘어난다(같은 문구도 다시 알림)
+  const sequence = [];
+  for (const responder of [async () => ({ success: true, canceled: false, path: "C:/a.kccc.json" }), async () => ({ success: true, canceled: true }), async () => ({ success: false, error: "확인서 프로젝트 저장 실패: ENOSPC" }), async () => ({ success: false, error: "확인서 프로젝트 저장 실패: ENOSPC" })]) {
+    useCertificateStore.getState().setMessage(await saveWith(responder));
+    const state = useCertificateStore.getState();
+    sequence.push([state.message, state.messageSeq]);
+  }
+  actionPaths.saveSequence = sequence;
+  // 열기: 취소·IPC 거부·main 실패·형식 오류·브리지 없음·정상(높이 산정은 뒤이어)
+  const openWith = async (openCertificateProject) => {
+    useCertificateStore.getState().setMessage("직전 결과");
+    // 높이 산정은 손으로 푸는 Promise 로 늦춘다. 열기 작업은 산정을 기다리지 않고 끝나야 한다
+    const heights = deferred();
+    const result = await actions.openProjectAction({ bridge: openCertificateProject === undefined ? undefined : { openCertificateProject }, store: useCertificateStore.getState(), evaluate: () => heights.promise });
+    const immediate = useCertificateStore.getState().message;
+    heights.resolve([{ height_mm: 2950, overall_ok: true }]);
+    if (result) await result.heights;
+    return [immediate, useCertificateStore.getState().message];
+  };
+  actionPaths.openCancel = await openWith(async () => ({ success: true, canceled: true }));
+  actionPaths.openIpcReject = await openWith(async () => { throw new Error("No handler registered for 'open-certificate-project'"); });
+  actionPaths.openFail = await openWith(async () => ({ success: false, error: "확인서 프로젝트 열기 실패: 파일이 너무 큽니다." }));
+  actionPaths.openBad = await openWith(async () => ({ success: true, canceled: false, path: "b.kccc.json", project: { format: "other", version: 1 } }));
+  actionPaths.openNoBridge = await openWith(undefined);
+  actionPaths.openOk = await openWith(async () => ({ success: true, canceled: false, path: "c.kccc.json", project: JSON.parse(JSON.stringify(project)) }));
+  useCertificateStore.getState().reset();
+}
+// 포커스 판정: 작업 전·작업 요소 유지·body·다른 입력으로 이동(늦은 응답)
+{
+  const body = { name: "body" };
+  const button = { name: "button" };
+  const input = { name: "input" };
+  actionPaths.focus = {
+    notAttempted: actions.shouldFocusResult(body, null, body, false),
+    stillOnButton: actions.shouldFocusResult(button, button, body, true),
+    onBody: actions.shouldFocusResult(body, button, body, true),
+    noActive: actions.shouldFocusResult(null, button, body, true),
+    movedToInput: actions.shouldFocusResult(input, button, body, true),
+    movedToOtherButton: actions.shouldFocusResult({ name: "other" }, button, body, true),
+  };
+}
+// 연속 클릭: 진행 중 두 번째 실행은 무시, 예외도 문구로 남기고 풀림
+{
+  const log = [];
+  const guard = actions.createActionGuard({ onBegin: (a) => log.push(`begin:${a}`), onEnd: () => log.push("end"), onError: (t) => log.push(`error:${t}`) });
+  const pending = deferred();
+  let works = 0;
+  const first = guard.run("save", async () => { works += 1; await pending.promise; });
+  const busyDuring = guard.busy;
+  const second = await guard.run("save", async () => { works += 1; });
+  const third = await guard.run("hwpx", async () => { works += 1; });
+  pending.resolve();
+  const firstRan = await first;
+  const afterThrow = await guard.run("open", async () => { throw new Error("boom"); });
+  const again = await guard.run("save", async () => { works += 1; });
+  actionPaths.guard = { busyDuring, second, third, firstRan, afterThrow, again, works, busyAfter: guard.busy, log };
+}
+
 // 확인서 패널 정적 렌더(item 301): 개요 빈 칸 → 저장 버튼 꺼짐·안내, 채우면 켜짐, 결과 문구는 버튼 바로 아래
 const { createElement } = await import("react");
 const { renderToStaticMarkup } = await import("react-dom/server");
@@ -193,6 +279,8 @@ const renderPanel = (state) => {
     disabled: button.disabled,
     overviewBlocker: html.match(/data-certificate-blocker="overview">([^<]*)</)?.[1] ?? null,
     zoneInputNotice: html.match(/data-zone-input-notice="?[^>]*>([^<]*)</)?.[1] ?? null,
+    blockers: [...html.matchAll(/data-certificate-blocker="([a-zA-Z]+)">([^<]*)</g)].map((m) => [m[1], m[2]]),
+    resultRegion: indexOf("data-certificate-result"),
     message: html.match(/data-certificate-message="?[^>]*>([^<]*)</)?.[1] ?? null,
     buttonIndex: button.index,
     messageIndex: indexOf("data-certificate-message"),
@@ -205,8 +293,23 @@ const panel = {
   emptyOverview: renderPanel({ info: { ...info, projectName: "", projectLocation: " \u3164", structureType: "RC" } }),
   rejected: renderPanel({ info: { ...info, projectName: "" }, message: "건축물 개요 입력이 비어 있습니다." }),
   zoneThird: renderPanel({ info: { ...info, seismicZoneFactor: 0.176 } }),
+  emptyRows: renderPanel({ rows: [] }),
+  mismatch: renderPanel({ rows: [evaluated[0], { ...evaluated[0], id: "row-x", check: { ...evaluated[0].check, seismic: { ...evaluated[0].check.seismic, S: 0.3 } } }] }),
+  pending: renderPanel({ rows: parsed.rows }),
 };
 delete globalThis.window;
+
+// 화면 글자 판별을 모든 코드 포인트에 적용한 범위(백엔드 _blank 범위와 pytest 가 대조, Codex 1차)
+const visibleScan = [];
+{
+  let start = null;
+  for (let code = 0; code < 0x110000; code += 1) {
+    const visible = certificate.hasVisibleText(String.fromCodePoint(code));
+    if (visible && start === null) start = code;
+    else if (!visible && start !== null) { visibleScan.push([start, code - 1]); start = null; }
+  }
+  if (start !== null) visibleScan.push([start, 0x10ffff]);
+}
 
 const out = {
   faDiffers: certificate.commonConditionMismatch(base, withSeismic({ Fa: 1.2 })),
@@ -240,6 +343,9 @@ const out = {
   missingOverviewMessage: [certificate.certificateMissingOverviewMessage([]), certificate.certificateMissingOverviewMessage(["공사명", "위치"])],
   zoneInputNotice: [0.11, 0.07, 0.176, 0.115, 0, Number.NaN, 1.01].map((value) => certificate.seismicZoneInputNotice(value)),
   panel,
+  actionPaths,
+  visibleScan,
+  visibleSamples: ["\u088f", " \u3164 ", "\u3000서울\u3000", "\u2800", "가"].map((value) => certificate.hasVisibleText(value)),
   runner: row.runner,
   summary: row.summary,
   flow,
