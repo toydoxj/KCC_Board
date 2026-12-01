@@ -85,21 +85,23 @@ def test_opened_project_height_waits_for_backend() -> None:
 def test_open_flow_heights_follow_row_ids() -> None:
   # Codex 6차: 산정 중 이동·삭제 뒤에도 응답을 행 ID 로 남은 행에 넣고 현재 순서 유지, 저장 가능
   flow = OUT["flow"]
-  assert flow["pendingMessage"].endswith("목록 높이 산정 중") and flow["pendingReady"] is False
+  # 작업 결과(열기 완료)와 산정 상태를 따로 둔다(item 301 Codex 2차)
+  assert flow["pendingMessage"] == ["프로젝트 열기 완료: a.kccc.json", "목록 높이 산정 중."] and flow["pendingReady"] is False
   assert flow["requested"] == 3
   # 처음 [5000, 4000, 3000] → 3000 을 위로 → [5000, 3000, 4000] → 5000 삭제 → [3000, 4000]
   assert flow["afterMoveDelete"] == [[3000, 2850], [4000, 2900]]
   assert flow["afterMoveDeleteReady"] is True
-  assert flow["afterMoveDeleteMessage"] == "프로젝트 열기 완료: a.kccc.json"
+  assert flow["afterMoveDeleteMessage"] == ["프로젝트 열기 완료: a.kccc.json", None]
 
 
 def test_open_flow_discards_stale_responses() -> None:
   flow = OUT["flow"]
   assert flow["staleSuccessRows"] == [[4000, None]]
-  assert flow["staleSuccessMessage"] == "프로젝트 열기 완료: second.kccc.json. 목록 높이 산정 중"
-  assert flow["secondRows"] == [[4000, 2900]] and flow["secondMessage"] == "프로젝트 열기 완료: second.kccc.json"
-  assert flow["staleFailureMessage"] == "프로젝트 열기 완료: second.kccc.json"
-  assert flow["currentFailureMessage"].startswith("목록 높이 산정 실패: 산정 오류")
+  assert flow["staleSuccessMessage"] == ["프로젝트 열기 완료: second.kccc.json", "목록 높이 산정 중."]
+  assert flow["secondRows"] == [[4000, 2900]] and flow["secondMessage"] == ["프로젝트 열기 완료: second.kccc.json", None]
+  assert flow["staleFailureMessage"] == ["프로젝트 열기 완료: second.kccc.json", None]
+  assert flow["currentFailureMessage"][0] == "프로젝트 열기 완료: third.kccc.json"
+  assert flow["currentFailureMessage"][1].startswith("목록 높이 산정 실패: 산정 오류")
   assert flow["currentFailureReady"] is False
 
 
@@ -128,7 +130,7 @@ def test_row_cells_use_issued_mm_format() -> None:
 def test_open_flow_empty_project_skips_evaluation() -> None:
   flow = OUT["flow"]
   assert flow["emptyCalled"] is False
-  assert flow["emptyMessage"] == "프로젝트 열기 완료: empty.kccc.json"
+  assert flow["emptyMessage"] == ["프로젝트 열기 완료: empty.kccc.json", None]
 
 
 def test_constants_match_backend() -> None:
@@ -138,7 +140,10 @@ def test_constants_match_backend() -> None:
 
 def test_codex_review_rules() -> None:
   # Codex 검수 반영(Task 8): Fa 직접 입력 비교, 보이지 않는 서명, STUD 규격 유보 문구, 프로젝트 파일 계산 입력 검사
-  assert OUT["faDiffers"] == ["Fa"]
+  # 자동 Fa 행과 직접 입력 행은 화면에서 막지 않는다(결과 Fa 비교는 백엔드, Codex 2차). 둘 다 직접 입력이면 허용차 1e-9
+  assert OUT["faDiffers"] == []
+  assert OUT["faBothExplicit"] == ["Fa"]
+  assert OUT["faWithinTolerance"] == []
   assert OUT["invisibleSignature"] is False
   # 점자 빈칸·한글 채움·기호만 있는 글은 빈칸(백엔드 model._blank 와 같은 규칙, Codex 1차)
   assert OUT["invisibleTexts"] == [False] * 7
@@ -241,13 +246,14 @@ def test_result_sequence_replaces_and_reannounces() -> None:
 
 def test_project_open_result_text_for_every_path() -> None:
   paths = OUT["actionPaths"]
-  assert paths["openCancel"] == ["프로젝트 열기를 취소함."] * 2
-  assert paths["openIpcReject"][1].startswith("프로젝트 열기 실패: No handler registered")
-  assert paths["openFail"][1] == "확인서 프로젝트 열기 실패: 파일이 너무 큽니다."
-  assert paths["openBad"][1].startswith("프로젝트 열기 실패:") and "형식이 올바르지 않습니다" in paths["openBad"][1]
-  assert paths["openNoBridge"][1] == "프로젝트 열기는 데스크톱 앱에서만 가능함."
-  # 열기 작업은 높이 산정을 기다리지 않고 끝난다(산정 중 문구) → 산정 뒤 완료 문구
-  assert paths["openOk"] == ["프로젝트 열기 완료: c.kccc.json. 목록 높이 산정 중", "프로젝트 열기 완료: c.kccc.json"]
+  # 값은 [작업 직후, 산정 뒤] 각각 [결과 문구, 산정 상태]
+  assert paths["openCancel"] == [["프로젝트 열기를 취소함.", None]] * 2
+  assert paths["openIpcReject"][1][0].startswith("프로젝트 열기 실패: No handler registered")
+  assert paths["openFail"][1][0] == "확인서 프로젝트 열기 실패: 파일이 너무 큽니다."
+  assert paths["openBad"][1][0].startswith("프로젝트 열기 실패:") and "형식이 올바르지 않습니다" in paths["openBad"][1][0]
+  assert paths["openNoBridge"][1][0] == "프로젝트 열기는 데스크톱 앱에서만 가능함."
+  # 열기 작업은 높이 산정을 기다리지 않고 끝난다(산정 중 상태) → 산정 뒤 상태 해제
+  assert paths["openOk"] == [["프로젝트 열기 완료: c.kccc.json", "목록 높이 산정 중."], ["프로젝트 열기 완료: c.kccc.json", None]]
 
 
 def test_result_focus_respects_user_move() -> None:
@@ -292,8 +298,13 @@ def test_visible_text_matches_backend_blank() -> None:
   assert OUT["visibleScan"] == expected
   committed = (ROOT / "renderer/src/lib/visible-text-ranges.json").read_text(encoding="utf-8")
   assert committed == render(table()), "Python 유니코드 판이 바뀜 — backend.tools.gen_visible_text_ranges 를 다시 실행할 것"
-  # U+088F(Python 16 미배정)·채움 글자·점자 빈칸은 빈칸, 전각 공백 둘레 글자는 통과
-  assert OUT["visibleSamples"] == [False, False, True, False, True]
+  # 표본 기대값도 현재 백엔드 _blank 에서 얻는다(유니코드 판이 바뀌어 표를 다시 만들어도 그대로 성립, Codex 2차)
+  from backend.certificate.model import _blank
+
+  for value, visible in OUT["visibleSamples"]:
+    assert visible is (not _blank(value)), repr(value)
+  # 판과 무관한 표본: 채움 글자·점자 빈칸은 빈칸, 전각 공백 둘레 글자는 통과
+  assert [visible for _, visible in OUT["visibleSamples"]][1:] == [False, True, False, True]
 
 
 def test_action_wording_has_no_reserved_terms() -> None:
@@ -303,3 +314,15 @@ def test_action_wording_has_no_reserved_terms() -> None:
   for text in texts:
     for word in FORBIDDEN_UI_WORDS:
       assert word not in text
+
+
+def test_late_height_response_keeps_save_result() -> None:
+  # Codex 2차 재현: 열기 산정 중 저장 실패 → 늦은 산정 성공·실패가 저장 실패 문구를 지우지 않음
+  flow = OUT["flow"]
+  for outcome in ("resolve", "reject"):
+    late = flow[f"lateHeights_{outcome}"]
+    assert late["beforeLate"] == ["확인서 프로젝트 저장 실패: disk full", "목록 높이 산정 중."]
+    assert late["afterLate"][0] == "확인서 프로젝트 저장 실패: disk full"
+  assert flow["lateHeights_resolve"]["afterLate"][1] is None and flow["lateHeights_resolve"]["ready"] is True
+  assert flow["lateHeights_reject"]["afterLate"][1] == "목록 높이 산정 실패: network. 프로젝트를 다시 여십시오."
+  assert flow["lateHeights_reject"]["ready"] is False

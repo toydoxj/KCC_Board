@@ -108,15 +108,21 @@ export const emptyCertificateSettings: CertificateSettings = {
   logoPath: null,
 };
 
-// 3절에 값 하나로 인쇄되므로 모든 행이 같아야 하는 입력(소유자 결정 Q7 A, 백엔드 COMMON_CONDITION_FIELDS 와 같은 이름)
+// 3절에 값 하나로 인쇄되므로 모든 행이 같아야 하는 입력(소유자 결정 Q7 A).
+// 백엔드 model.validate_rows 와 같은 기준으로 비교한다(item 301 Codex 2차):
+// - 입력 필드(COMMON_CONDITION_FIELDS): API 기본값을 채운 뒤 정확히 같아야 함
+//   (프로젝트 파일은 s5_bedrock_depth_unknown 생략을 허용하고 API 는 false 로 받음)
+// - Fa: 백엔드는 계산 결과 Fa 를 허용차 1e-9 로 비교한다(COMMON_RESULT_FIELDS). 화면은 결과를 모르므로
+//   두 행 모두 직접 입력일 때만(결과 = 입력값) 같은 허용차로 비교하고, 나머지는 발급 때 백엔드가 판정한다
+// - Sds 결과 비교도 백엔드에 둔다. 화면은 백엔드가 받는 목록을 막지 않는다
+const commonResultTolerance = 1e-9;
 const commonConditionGetters: ReadonlyArray<readonly [string, (payload: WallCheckPayload) => unknown]> = [
   ["S", (p) => p.seismic.S],
-  ["site_class", (p) => p.seismic.site_class],
-  ["s5_bedrock_depth_unknown", (p) => p.seismic.s5_bedrock_depth_unknown],
+  ["site_class", (p) => p.seismic.site_class ?? "S5"],
+  ["s5_bedrock_depth_unknown", (p) => p.seismic.s5_bedrock_depth_unknown ?? false],
   ["Ip", (p) => p.seismic.Ip],
-  ["Fa", (p) => p.seismic.Fa ?? null],
   ["live_load_kN_m2", (p) => p.live_load_kN_m2],
-  ["design_case", (p) => p.design_case],
+  ["design_case", (p) => p.design_case ?? "seismic"],
 ];
 
 export const commonConditionLabels: Record<string, string> = {
@@ -129,8 +135,17 @@ export const commonConditionLabels: Record<string, string> = {
   design_case: "검토 구분",
 };
 
+function explicitFa(payload: WallCheckPayload): number | null {
+  const value = payload.seismic.Fa;
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
 export function commonConditionMismatch(first: WallCheckPayload, next: WallCheckPayload): string[] {
-  return commonConditionGetters.filter(([, get]) => get(first) !== get(next)).map(([name]) => name);
+  const names = commonConditionGetters.filter(([, get]) => get(first) !== get(next)).map(([name]) => name);
+  const firstFa = explicitFa(first);
+  const nextFa = explicitFa(next);
+  if (firstFa !== null && nextFa !== null && Math.abs(firstFa - nextFa) > commonResultTolerance) names.push("Fa");
+  return names;
 }
 
 let rowSequence = 0;

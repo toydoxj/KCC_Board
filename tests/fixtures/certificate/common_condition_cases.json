@@ -1,0 +1,14 @@
+{
+  "_source": "item 301 Codex 2차: 화면 공통 조건 비교(renderer lib/certificate.ts)와 백엔드 발급 검사(model.validate_rows)를 같은 두 행으로 대조하는 고정 사례. 각 행은 base_check_payload.json 의 seismic 을 patch 로 덮고 omit 키를 뺀다",
+  "cases": [
+    {"name": "identical", "first": {"patch": {}, "omit": []}, "second": {"patch": {}, "omit": []}, "backendRejects": false},
+    {"name": "s5_omitted_vs_false", "first": {"patch": {}, "omit": ["s5_bedrock_depth_unknown"]}, "second": {"patch": {"s5_bedrock_depth_unknown": false}, "omit": []}, "backendRejects": false},
+    {"name": "s5_true_vs_false", "first": {"patch": {"s5_bedrock_depth_unknown": true}, "omit": []}, "second": {"patch": {"s5_bedrock_depth_unknown": false}, "omit": []}, "backendRejects": true},
+    {"name": "fa_auto_vs_explicit_same", "first": {"patch": {}, "omit": []}, "second": {"patch": {"Fa": 1.4}, "omit": []}, "backendRejects": false},
+    {"name": "fa_explicit_within_tolerance", "first": {"patch": {"Fa": 1.4}, "omit": []}, "second": {"patch": {"Fa": 1.4000000000005}, "omit": []}, "backendRejects": false},
+    {"name": "fa_explicit_differ", "first": {"patch": {"Fa": 1.4}, "omit": []}, "second": {"patch": {"Fa": 1.5}, "omit": []}, "backendRejects": true},
+    {"name": "fa_auto_vs_explicit_other", "first": {"patch": {}, "omit": []}, "second": {"patch": {"Fa": 1.2}, "omit": []}, "backendRejects": true},
+    {"name": "ip_differ", "first": {"patch": {"Ip": 1.5}, "omit": []}, "second": {"patch": {"Ip": 1.0}, "omit": []}, "backendRejects": true},
+    {"name": "z_over_h_only", "first": {"patch": {"z_over_h": 1.0}, "omit": []}, "second": {"patch": {"z_over_h": 0.5}, "omit": []}, "backendRejects": false}
+  ]
+}

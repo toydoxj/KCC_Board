@@ -93,9 +93,13 @@ const evaluated = certificate.withEvaluatedHeights(parsed.rows, [{ height_mm: 29
 const { useCertificateStore } = await import(pathToFileURL(path.join(srcDir, "store/certificate-store.ts")).href);
 const { loadProjectWithHeights } = await import(pathToFileURL(path.join(srcDir, "lib/certificate-open.ts")).href);
 const store = useCertificateStore.getState();
+const actions = await import(pathToFileURL(path.join(srcDir, "lib/certificate-actions.ts")).href);
+
 const deferred = () => { let resolve; let reject; const promise = new Promise((ok, fail) => { resolve = ok; reject = fail; }); return { promise, resolve, reject }; };
 const openRows = (spans) => spans.map((span) => certificate.certificateRowDraft({ ...base, span_mm: span }, "anchorHeight", "77x40x0.8", null));
 const rowView = () => useCertificateStore.getState().rows.map((r) => [r.check.span_mm, r.summary.heightMm]);
+// 작업 결과 문구와 목록 높이 산정 상태를 함께 본다(item 301 Codex 2차: 둘을 따로 둠)
+const shown = () => { const state = useCertificateStore.getState(); return [state.message, state.loadStatus]; };
 const flow = {};
 {
   // 산정 중 행 이동·삭제 → 응답을 요청 당시 ID 로 남은 행에 넣고 현재 순서 유지
@@ -103,7 +107,7 @@ const flow = {};
   const rows = openRows([5000, 4000, 3000]);
   let requested = null;
   const opening = loadProjectWithHeights(store, { info, rows }, "a.kccc.json", (body) => { requested = body.length; return pending.promise; });
-  flow.pendingMessage = useCertificateStore.getState().message;
+  flow.pendingMessage = shown();
   flow.pendingReady = certificate.rowsHeightReady(useCertificateStore.getState().rows);
   store.moveRow(rows[2].id, -1);
   store.removeRow(rows[0].id);
@@ -112,7 +116,7 @@ const flow = {};
   flow.requested = requested;
   flow.afterMoveDelete = rowView();
   flow.afterMoveDeleteReady = certificate.rowsHeightReady(useCertificateStore.getState().rows);
-  flow.afterMoveDeleteMessage = useCertificateStore.getState().message;
+  flow.afterMoveDeleteMessage = shown();
 }
 {
   // 첫 열기 산정 중 새 프로젝트를 열면 첫 요청의 성공 응답·높이는 버린다
@@ -123,11 +127,11 @@ const flow = {};
   first.resolve([{ height_mm: 1111, overall_ok: true }]);
   await firstOpening;
   flow.staleSuccessRows = rowView();
-  flow.staleSuccessMessage = useCertificateStore.getState().message;
+  flow.staleSuccessMessage = shown();
   second.resolve([{ height_mm: 2900, overall_ok: true }]);
   await secondOpening;
   flow.secondRows = rowView();
-  flow.secondMessage = useCertificateStore.getState().message;
+  flow.secondMessage = shown();
 }
 {
   // 첫 요청 실패가 새 프로젝트 열기 뒤에 와도 실패 안내를 내지 않는다
@@ -137,10 +141,10 @@ const flow = {};
   await secondOpening;
   first.reject(new Error("산정 오류"));
   await firstOpening;
-  flow.staleFailureMessage = useCertificateStore.getState().message;
+  flow.staleFailureMessage = shown();
   // 현재 열기의 실패는 안내한다
   await loadProjectWithHeights(store, { info, rows: openRows([5000]) }, "third.kccc.json", async () => { throw new Error("산정 오류"); });
-  flow.currentFailureMessage = useCertificateStore.getState().message;
+  flow.currentFailureMessage = shown();
   flow.currentFailureReady = certificate.rowsHeightReady(useCertificateStore.getState().rows);
 }
 {
@@ -148,7 +152,7 @@ const flow = {};
   let called = false;
   await loadProjectWithHeights(store, { info, rows: [] }, "empty.kccc.json", async () => { called = true; return []; });
   flow.emptyCalled = called;
-  flow.emptyMessage = useCertificateStore.getState().message;
+  flow.emptyMessage = shown();
 }
 {
   // Codex 7차: 재계산 판정(N.G)을 높이와 같은 행 ID 에 대응, 이동 뒤에도 그 행을 따라감
@@ -166,6 +170,19 @@ const flow = {};
   store.removeRow(rows[0].id);
   flow.hasNgAfterDelete = certificate.rowsHaveNg(useCertificateStore.getState().rows);
 }
+{
+  // Codex 2차 재현: 열기 산정 중 프로젝트 저장 실패 → 늦게 온 산정 응답(성공·실패)이 저장 실패 문구를 지우지 않음
+  for (const outcome of ["resolve", "reject"]) {
+    const pending = deferred();
+    const opening = loadProjectWithHeights(store, { info, rows: openRows([5000]) }, "late.kccc.json", () => pending.promise);
+    store.setMessage(await actions.saveProjectAction({ bridge: { saveCertificateProject: async () => ({ success: false, error: "확인서 프로젝트 저장 실패: disk full" }) }, suggestedFileName: "a", project: {} }));
+    const beforeLate = shown();
+    if (outcome === "resolve") pending.resolve([{ height_mm: 2950, overall_ok: true }]);
+    else pending.reject(new Error("network"));
+    await opening;
+    flow[`lateHeights_${outcome}`] = { beforeLate, afterLate: shown(), ready: certificate.rowsHeightReady(useCertificateStore.getState().rows) };
+  }
+}
 // Codex 7차: 소수 현장 높이·간격의 목록 글(발급본 정수 mm 서식과 같아야 함). 계산 입력은 원래 정밀도
 const fractionalRow = certificate.certificateRowDraft({ ...base, span_mm: 2000.6, spacing_mm: 450.4, anchor_spacing_mm: 299.5 }, "heightCheck", "77x40x0.8", 2000.6);
 const fractionalCells = certificate.certificateRowCells(fractionalRow);
@@ -173,7 +190,6 @@ const fractionalSpan = fractionalRow.check.span_mm;
 const roundingCases = [2000.5, 2000.4999, 0.4, 1999.5].map((value) => certificate.formatCertificateMm(value));
 const draftStud = certificate.certificateRowDraft({ ...base, stud: { ...base.stud, spec: "75S 초안" } }, "anchorHeight", "77x40x0.8", 2950);
 // 저장·열기 작업의 모든 결과 경로(item 301 Codex 1차): 가짜 브리지로 성공·취소·거부·오류를 낸다
-const actions = await import(pathToFileURL(path.join(srcDir, "lib/certificate-actions.ts")).href);
 const actionPaths = {};
 {
   const project = certificate.certificateProjectFile(info, [evaluated[0]], "0.0.0");
@@ -209,15 +225,16 @@ const actionPaths = {};
   }
   actionPaths.saveSequence = sequence;
   // 열기: 취소·IPC 거부·main 실패·형식 오류·브리지 없음·정상(높이 산정은 뒤이어)
+  useCertificateStore.getState().reset();
   const openWith = async (openCertificateProject) => {
     useCertificateStore.getState().setMessage("직전 결과");
     // 높이 산정은 손으로 푸는 Promise 로 늦춘다. 열기 작업은 산정을 기다리지 않고 끝나야 한다
     const heights = deferred();
     const result = await actions.openProjectAction({ bridge: openCertificateProject === undefined ? undefined : { openCertificateProject }, store: useCertificateStore.getState(), evaluate: () => heights.promise });
-    const immediate = useCertificateStore.getState().message;
+    const immediate = shown();
     heights.resolve([{ height_mm: 2950, overall_ok: true }]);
     if (result) await result.heights;
-    return [immediate, useCertificateStore.getState().message];
+    return [immediate, shown()];
   };
   actionPaths.openCancel = await openWith(async () => ({ success: true, canceled: true }));
   actionPaths.openIpcReject = await openWith(async () => { throw new Error("No handler registered for 'open-certificate-project'"); });
@@ -311,8 +328,31 @@ const visibleScan = [];
   if (start !== null) visibleScan.push([start, 0x10ffff]);
 }
 
+// 화면·백엔드 공통 조건 대조 사례(tests/fixtures/certificate/common_condition_cases.json, Codex 2차)
+const commonCases = {};
+{
+  const casesFile = path.join(path.dirname(process.argv[2]), "common_condition_cases.json");
+  const { cases } = JSON.parse(readFileSync(casesFile, "utf8"));
+  const buildRow = ({ patch, omit }) => {
+    const seismic = { ...base.seismic, ...patch };
+    for (const key of omit) delete seismic[key];
+    return certificate.certificateRowDraft({ ...base, seismic }, "anchorHeight", "77x40x0.8", 2950);
+  };
+  for (const item of cases) {
+    const rows = [buildRow(item.first), buildRow(item.second)];
+    commonCases[item.name] = {
+      mismatch: certificate.rowsCommonConditionMismatch(rows),
+      blockerKeys: certificate.certificateExportBlockers(info, rows, settings).map((blocker) => blocker.key),
+    };
+  }
+}
+
 const out = {
+  // Fa 는 두 행 모두 직접 입력일 때만 허용차 1e-9 로 비교(백엔드 결과 Fa 비교와 같은 기준, Codex 2차)
   faDiffers: certificate.commonConditionMismatch(base, withSeismic({ Fa: 1.2 })),
+  faBothExplicit: certificate.commonConditionMismatch(withSeismic({ Fa: 1.2 }), withSeismic({ Fa: 1.3 })),
+  faWithinTolerance: certificate.commonConditionMismatch(withSeismic({ Fa: 1.4 }), withSeismic({ Fa: 1.4 + 5e-10 })),
+  commonCases,
   invisibleSignature: certificate.signatureComplete({ ...settings, engineerName: "\u200b\ufeff" }),
   invisibleTexts: ["\u2800", "\u3164", "\u115f\u1160", "\uffa0", "\u2800 \u3164", "·", "-"].map((value) => certificate.hasVisibleText(value)),
   visibleTexts: ["홍", "A", "1", "\u3164홍"].map((value) => certificate.hasVisibleText(value)),
@@ -345,7 +385,7 @@ const out = {
   panel,
   actionPaths,
   visibleScan,
-  visibleSamples: ["\u088f", " \u3164 ", "\u3000서울\u3000", "\u2800", "가"].map((value) => certificate.hasVisibleText(value)),
+  visibleSamples: ["\u088f", " \u3164 ", "\u3000서울\u3000", "\u2800", "가"].map((value) => [value, certificate.hasVisibleText(value)]),
   runner: row.runner,
   summary: row.summary,
   flow,
