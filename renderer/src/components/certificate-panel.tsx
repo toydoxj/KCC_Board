@@ -11,6 +11,7 @@ import {
   type CertificateBusyAction,
   createActionGuard,
   exportHwpxAction,
+  loadSettingsAction,
   openProjectAction,
   saveProjectAction,
   shouldFocusResult,
@@ -43,6 +44,8 @@ export function CertificatePanel({ canAdd, onAdd }: { canAdd: boolean; onAdd: ()
   const store = useCertificateStore();
   const { info, rows, settings, message, messageSeq, loadStatus } = store;
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // 앱 시작 때 서명 설정 읽기 오류. 작업 결과 문구와 따로 두어 늦게 와도 최근 저장 결과를 덮지 않는다(item 301 Codex 3차)
+  const [settingsLoadError, setSettingsLoadError] = useState<string | null>(null);
   // 진행 중인 작업. 진행 중에는 열기·저장·HWPX 버튼을 모두 꺼서 연속 클릭으로 결과가 엇갈리지 않게 한다
   const [busy, setBusy] = useState<BusyAction>(null);
   const messageRef = useRef<HTMLParagraphElement>(null);
@@ -52,15 +55,12 @@ export function CertificatePanel({ canAdd, onAdd }: { canAdd: boolean; onAdd: ()
 
   useEffect(() => {
     let cancelled = false;
-    window.kccBoard?.loadCertificateSettings?.()
-      .then((response) => {
-        if (cancelled) return;
-        if (response.success) store.setSettings(response.settings ?? null, response.logoPngBase64 ?? null);
-        else store.setMessage(response.error ?? "서명 설정을 읽지 못함.");
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) store.setMessage(`서명 설정 읽기 실패: ${error instanceof Error ? error.message : String(error)}`);
-      });
+    void loadSettingsAction({
+      bridge: window.kccBoard,
+      isCancelled: () => cancelled,
+      setSettings: store.setSettings,
+      setSettingsError: setSettingsLoadError,
+    });
     return () => {
       cancelled = true;
     };
@@ -146,6 +146,7 @@ export function CertificatePanel({ canAdd, onAdd }: { canAdd: boolean; onAdd: ()
       {/* 저장 차단 사유와 발급·저장·열기 결과 문구를 버튼 바로 아래 한 자리에 모은다(item 301).
           결과 자리(aria-live)는 늘 붙어 있고, 결과마다 key 를 바꿔 같은 문구도 다시 알린다(Codex 1차) */}
       <div data-certificate-status>
+        {settingsLoadError ? <p className="input-warning mb-3" role="status" data-certificate-settings-status>{settingsLoadError}</p> : null}
         {blockers.map((blocker) => (
           <p key={`${blocker.key}-${blocker.text}`} className="input-warning mb-3" role="status" data-certificate-blocker={blocker.key}>{blocker.text}</p>
         ))}
@@ -222,6 +223,7 @@ export function CertificatePanel({ canAdd, onAdd }: { canAdd: boolean; onAdd: ()
           onClose={() => setSettingsOpen(false)}
           onSaved={(saved, logo) => {
             store.setSettings(saved, logo);
+            setSettingsLoadError(null);
             beginAttempt();
             store.setMessage("서명 설정 저장 완료");
             setSettingsOpen(false);
